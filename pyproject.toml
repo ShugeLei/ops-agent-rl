@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ops-agent-rl"
+version = "0.1.0"
+description = "OpsAgent: a verifiable RL environment for freight-brokerage back-office tickets, plus the post-training and serving pipeline around it."
+requires-python = ">=3.11"
+dependencies = [
+    "openai>=1.40",
+]
+
+[project.optional-dependencies]
+env = ["verifiers>=0.5"]          # verifiers v1 plugin (ops-agent-env)
+train = ["verifiers>=0.5"]        # prime-rl is installed from its own repo; see README
+dev = ["pytest>=8"]
+
+[tool.setuptools.packages.find]
+include = ["ops_agent*", "ops_agent_env*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

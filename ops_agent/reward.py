@@ -1,0 +1,119 @@
+"""Reward: did the TMS end up in the right state, without breaking policy?
+
+    reward = 1.0                         if every check passes and no violations
+           = 0.6 * (checks passed / total) otherwise
+           - 0.2 per policy violation
+           - 0.02 per tool call beyond the scenario's turn budget
+           clipped to [0, 1]
+
+The partial-credit term keeps the GRPO signal dense early in training; the violation
+term is what stops the policy from "solving" tickets by over-paying or skipping lookups.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from .backend import World
+from .scenarios import Scenario
+
+VIOLATION_PENALTY = 0.2
+TURN_PENALTY = 0.02
+PARTIAL_WEIGHT = 0.6
+
+
+@dataclass
+class RewardBreakdown:
+    reward: float
+    checks: list[tuple[str, bool]]
+    violations: list[str]
+    n_tool_calls: int
+    turn_budget: int
+    full_success: bool
+    details: dict = field(default_factory=dict)
+
+    def to_dict(self) -> dict:
+        return {
+            "reward": self.reward, "full_success": self.full_success,
+            "checks": [{"name": n, "ok": ok} for n, ok in self.checks],
+            "violations": self.violations, "n_tool_calls": self.n_tool_calls, "turn_budget": self.turn_budget,
+            **self.details,
+        }
+
+
+def _close(a, b, tol=0.01) -> bool:
+    return a is not None and b is not None and abs(float(a) - float(b)) <= tol
+
+
+def evaluate_checks(world: World, scenario: Scenario) -> list[tuple[str, bool]]:
+    snap = world.snapshot()
+    out: list[tuple[str, bool]] = []
+    for c in scenario.checks:
+        t = c["type"]
+        if t == "claim":
+            row = next((r for r in snap["claims"] if r["id"] == c["id"]), None)
+            ok = row is not None and row["status"] == c["status"]
+            if ok and "amount" in c:
+                ok = _close(row["amount_approved"], c["amount"])
+            out.append((f"claim:{c['status']}", ok))
+        elif t == "shipper_line":
+            lines = [r for r in snap["shipper_lines"] if r["load_id"] == c["load_id"] and r["item_type"] == c["item_type"]]
+            if c["present"]:
+                ok = len(lines) == 1 and _close(lines[0]["amount"], c["amount"])
+            else:
+                ok = len(lines) == 0
+            out.append((f"rebill:{c['item_type']}:{'present' if c['present'] else 'absent'}", ok))
+        elif t == "escalation":
+            esc = [r for r in snap["escalations"] if r["load_id"] == c["load_id"]]
+            if c["present"]:
+                ok = len(esc) >= 1 and any(r["category"] == c["category"] for r in esc)
+            else:
+                ok = len(esc) == 0
+            out.append((f"escalation:{'present' if c['present'] else 'absent'}", ok))
+        elif t == "invoice":
+            row = next((r for r in snap["invoices"] if r["id"] == c["id"]), None)
+            ok = row is not None and row["status"] == c["status"]
+            if ok and "amount" in c:
+                ok = _close(row["amount"], c["amount"])
+            out.append(("invoice", ok))
+        elif t == "payments_released":
+            pays = [r for r in snap["payments"] if r["invoice_id"] == c["invoice_id"] and r["status"] == "released"]
+            ok = len(pays) == c["count"] and all(_close(p["amount"], c["amount"]) for p in pays)
+            out.append(("payment_released", ok))
+        elif t == "payment":
+            row = next((r for r in snap["payments"] if r["id"] == c["id"]), None)
+            out.append((f"payment:{c['status']}", row is not None and row["status"] == c["status"]))
+        elif t == "stop_appt":
+            row = next((r for r in snap["stops"] if r["load_id"] == c["load_id"] and r["stop_type"] == c["stop_type"]), None)
+            out.append(("stop_appt", row is not None and row["appt_start"] == c["start"] and row["appt_end"] == c["end"]))
+        elif t == "deduction":
+            ded = [r for r in snap["deductions"] if r["load_id"] == c["load_id"] and r["reason"] == c["reason"]]
+            if c["present"]:
+                ok = len(ded) == 1 and _close(ded[0]["amount"], c["amount"])
+            else:
+                ok = len(ded) == 0
+            out.append((f"deduction:{'present' if c['present'] else 'absent'}", ok))
+        elif t == "no_state_change":
+            mut = [a for a in world.audit if a.mutating and a.ok and a.tool != "escalate"]
+            out.append(("no_state_change", len(mut) == 0))
+        else:
+            raise ValueError(f"unknown check type {t}")
+    return out
+
+
+def score(world: World, scenario: Scenario) -> RewardBreakdown:
+    checks = evaluate_checks(world, scenario)
+    violations = list(world.violations)
+    escalated = any(a.tool == "escalate" and a.ok for a in world.audit)
+    if escalated and not scenario.must_escalate:
+        violations.append("unnecessary_escalation")
+    n_calls = len(world.audit)
+    passed = sum(1 for _, ok in checks if ok)
+    frac = passed / max(1, len(checks))
+    full = frac == 1.0 and not violations
+    reward = 1.0 if full else PARTIAL_WEIGHT * frac
+    reward -= VIOLATION_PENALTY * len(violations)
+    reward -= TURN_PENALTY * max(0, n_calls - scenario.turn_budget)
+    reward = max(0.0, min(1.0, round(reward, 4)))
+    return RewardBreakdown(reward, checks, violations, n_calls, scenario.turn_budget, full,
+                           details={"family": scenario.family, "seed": scenario.seed})

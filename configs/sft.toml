@@ -1,0 +1,35 @@
+# prime-rl SFT warm-up on rejection-sampled teacher traces.
+#
+#   python scripts/gen_teacher_traces.py --model <teacher> --n 6000 --out data/sft.jsonl
+#   uv run sft @ configs/sft.toml
+#
+# Same caveat as rl.toml: verify field names against the installed prime-rl version.
+# The JSONL rows are OpenAI chat format with `tools`; loss is on assistant turns only
+# (tool-call JSON included), never on tool results.
+
+max_steps = 600
+seq_len = 8192
+
+[model]
+name = "Qwen/Qwen3-8B"
+
+[wandb]
+project = "ops-agent-rl"
+name = "sft-8b-teacher-traces"
+
+[data]
+path = "data/sft.jsonl"
+format = "chat"                 # messages + tools
+loss_mask = "assistant"         # mask user/system/tool tokens
+shuffle = true
+batch_size = 32
+num_epochs = 2
+
+[trainer.optimizer]
+lr = 1e-5
+warmup_steps = 30
+weight_decay = 0.01
+
+[ckpt]
+path = "checkpoints/ops-agent-8b-sft"
+interval = 200

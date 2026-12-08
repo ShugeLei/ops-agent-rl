@@ -1,0 +1,82 @@
+"""Evaluate any OpenAI-compatible endpoint on the held-out split.
+
+    # vLLM serving the RL checkpoint
+    python scripts/eval.py --model ops-agent-8b --tag rl
+    # frontier API baseline
+    OPENAI_BASE_URL=https://api.openai.com/v1 python scripts/eval.py --model gpt-4.1 --tag api
+
+Writes results/<tag>.jsonl (per-episode) and prints the table the README uses:
+full-resolution rate, mean reward, violation rate, tool calls, latency, tokens — overall
+and per family.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import statistics as st
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from ops_agent.agent_loop import run_episode  # noqa: E402
+from scripts.common import SPLITS, make_client, run_parallel  # noqa: E402
+
+
+def summarize(rows: list[dict]) -> dict:
+    if not rows:
+        return {}
+    lat = [r["latency_s"] for r in rows]
+    return {
+        "n": len(rows),
+        "full_success": round(sum(r["full_success"] for r in rows) / len(rows), 4),
+        "mean_reward": round(st.mean(r["reward"] for r in rows), 4),
+        "violation_rate": round(sum(1 for r in rows if r["violations"]) / len(rows), 4),
+        "unnecessary_escalation": round(sum(1 for r in rows if "unnecessary_escalation" in r["violations"]) / len(rows), 4),
+        "tool_calls": round(st.mean(r["n_tool_calls"] for r in rows), 2),
+        "p50_latency_s": round(st.median(lat), 2),
+        "p90_latency_s": round(sorted(lat)[int(0.9 * (len(lat) - 1))], 2),
+        "tokens_per_ticket": round(st.mean(r["prompt_tokens"] + r["completion_tokens"] for r in rows)),
+        "errors": sum(1 for r in rows if r["error"]),
+    }
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--tag", required=True)
+    ap.add_argument("--split", default="heldout", choices=list(SPLITS))
+    ap.add_argument("--n", type=int, default=None)
+    ap.add_argument("--workers", type=int, default=16)
+    ap.add_argument("--temperature", type=float, default=0.0)
+    ap.add_argument("--outdir", default="results")
+    args = ap.parse_args()
+
+    client = make_client()
+    seeds = list(SPLITS[args.split])
+    if args.n:
+        seeds = seeds[: args.n]
+    Path(args.outdir).mkdir(parents=True, exist_ok=True)
+    rows = []
+    with open(Path(args.outdir) / f"{args.tag}.jsonl", "w") as fo:
+        for res in run_parallel(lambda s: run_episode(client, args.model, s, temperature=args.temperature, keep_messages=True),
+                                seeds, args.workers):
+            d = res.to_dict()
+            fo.write(json.dumps(d) + "\n")
+            rows.append(d)
+    by_family = defaultdict(list)
+    for r in rows:
+        by_family[r["family"]].append(r)
+    report = {"tag": args.tag, "model": args.model, "split": args.split, "overall": summarize(rows),
+              "by_family": {f: summarize(v) for f, v in sorted(by_family.items())}}
+    (Path(args.outdir) / f"{args.tag}_summary.json").write_text(json.dumps(report, indent=2))
+    print(json.dumps(report["overall"], indent=2))
+    print(f"{'family':18s} {'n':>4s} {'full':>6s} {'reward':>7s} {'viol':>6s} {'calls':>6s}")
+    for f, s in report["by_family"].items():
+        print(f"{f:18s} {s['n']:4d} {s['full_success']:6.2f} {s['mean_reward']:7.3f} {s['violation_rate']:6.2f} {s['tool_calls']:6.2f}")
+
+
+if __name__ == "__main__":
+    main()

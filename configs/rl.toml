@@ -1,0 +1,65 @@
+# prime-rl GRPO config for OpsAgent.
+#
+#   uv run rl @ configs/rl.toml
+#
+# Layout follows prime-rl's examples (top-level run settings, [model], [orchestrator],
+# [trainer], [ckpt]); field names move between prime-rl releases, so diff this against
+# docs/configuration.md of the version you install before launching. The environment is
+# the verifiers plugin in this repo (`pip install -e .` makes `ops-agent-env` importable).
+
+max_steps = 400
+seq_len = 8192
+
+[model]
+name = "checkpoints/ops-agent-8b-sft"      # output of configs/sft.toml; or Qwen/Qwen3-8B for no-SFT ablation
+
+[wandb]
+project = "ops-agent-rl"
+name = "grpo-8b-from-sft"
+
+[orchestrator]
+batch_size = 256            # rollouts per step
+group_size = 16             # samples per scenario (GRPO group)
+max_tokens = 1024           # completion tokens per model turn
+# async off-policy tolerance: rollouts may lag the trainer by this many steps
+max_off_policy_steps = 2
+
+# training source: the ops-agent taskset, balanced family mix, train split seeds
+[[orchestrator.env]]
+id = "ops-agent-env"
+args = { seed_start = 0, num_tasks = 20000, max_tool_calls = 16 }
+
+[orchestrator.eval]
+interval = 20
+num_examples = 300
+[[orchestrator.eval.env]]
+id = "ops-agent-env"
+args = { seed_start = 100000, num_tasks = 300 }   # == scripts/common.py SPLITS["heldout"] prefix
+
+[orchestrator.sampling]
+temperature = 1.0
+
+[trainer]
+# Dense 8B fits full fine-tuning on 4xH100 with FSDP2 + activation checkpointing;
+# set lora.rank for the cheaper ablation.
+[trainer.optimizer]
+lr = 1e-6
+weight_decay = 0.0
+[trainer.loss]
+kl_tau = 0.01               # KL penalty vs. the SFT reference; ablate 0 / 0.01 / 0.05
+ratio_clip = 0.2
+# [trainer.lora]
+# rank = 64
+# alpha = 128
+
+[ckpt]
+interval = 50
+keep_last = 3
+
+[inference]
+[inference.vllm]
+model = "checkpoints/ops-agent-8b-sft"
+tensor_parallel_size = 1
+gpu_memory_utilization = 0.85
+enable_prefix_caching = true    # the system prompt + tool list is shared by every rollout
+max_model_len = 8192

@@ -1,0 +1,93 @@
+"""EpisodeSession: one ticket, one world, one reward. Framework-agnostic.
+
+Both adapters (OpenAI tool-calling loop, verifiers v1 env) drive this object, so the
+environment semantics live in exactly one place.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from .backend import ToolError, World
+from .reward import RewardBreakdown, score
+from .scenarios import Scenario, make_scenario, system_prompt
+from .tools import TOOL_SCHEMAS, openai_tools, tools_as_text
+
+
+class EpisodeSession:
+    def __init__(self, seed: int, family: str | None = None, max_tool_calls: int = 16):
+        self.world, self.scenario = make_scenario(seed, family)
+        self.max_tool_calls = max_tool_calls
+        self.finished = False
+        self.final_message: str | None = None
+
+    # ---- prompts -------------------------------------------------------------------
+    @property
+    def system(self) -> str:
+        return system_prompt(self.world)
+
+    @property
+    def ticket(self) -> str:
+        s = self.scenario
+        return f"[{s.channel} ticket] Load {s.load_id}\n\n{s.ticket}"
+
+    @property
+    def tools(self) -> list[dict]:
+        return openai_tools()
+
+    def json_action_prompt(self) -> str:
+        """For models/harnesses without native tool calling: reply with one JSON action."""
+        return (
+            f"{self.ticket}\n\nAvailable tools:\n{tools_as_text()}\n\n"
+            'Reply with exactly one JSON object per turn: {"tool": "<name>", "args": {...}} to call a tool, '
+            'or {"final": "<message to the requester>"} when finished.'
+        )
+
+    # ---- stepping ------------------------------------------------------------------
+    def call_tool(self, name: str, args: dict[str, Any]) -> str:
+        if self.finished:
+            return json.dumps({"error": "episode already finished"})
+        if len(self.world.audit) >= self.max_tool_calls:
+            self.finished = True
+            return json.dumps({"error": "tool-call budget exhausted; episode ended"})
+        try:
+            result = self.world.call(name, args or {})
+            return json.dumps(result, default=str)
+        except ToolError as e:
+            return json.dumps({"error": str(e)})
+
+    def step_json(self, reply: str) -> tuple[str | None, bool]:
+        """Parse a JSON action reply. Returns (observation, done)."""
+        text = reply.strip()
+        if text.startswith("```"):
+            text = "\n".join(text.splitlines()[1:-1]).strip()
+        try:
+            action = json.loads(text)
+        except json.JSONDecodeError:
+            return json.dumps({"error": "reply must be a single JSON object"}), False
+        if not isinstance(action, dict):
+            return json.dumps({"error": "reply must be a JSON object"}), False
+        if "final" in action:
+            self.finish(str(action["final"]))
+            return None, True
+        if "tool" not in action:
+            return json.dumps({"error": "missing 'tool' or 'final'"}), False
+        obs = self.call_tool(action["tool"], action.get("args") or {})
+        return obs, self.finished
+
+    def finish(self, message: str) -> None:
+        self.finished = True
+        self.final_message = message
+
+    # ---- scoring -------------------------------------------------------------------
+    def score(self) -> RewardBreakdown:
+        return score(self.world, self.scenario)
+
+    @property
+    def n_tool_calls(self) -> int:
+        return len(self.world.audit)
+
+
+def tool_names() -> list[str]:
+    return [t["name"] for t in TOOL_SCHEMAS]
