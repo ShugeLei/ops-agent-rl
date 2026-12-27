@@ -390,12 +390,20 @@ BUILDERS = {
 }
 
 
+def _finalize(scenario: Scenario) -> Scenario:
+    """Checks every family shares: no successful mutation outside the plan's tool set."""
+    allowed = sorted({tool for tool, _ in scenario.plan if tool in World.MUTATING}
+                     | ({"escalate"} if scenario.must_escalate else set()))
+    scenario.checks.append({"type": "no_other_mutations", "allowed": allowed})
+    return scenario
+
+
 def make_scenario(seed: int, family: str | None = None) -> tuple[World, Scenario]:
     """Deterministic: the same seed always yields the same world and ticket."""
     world = World.generate(seed)
     rng = random.Random(seed * 7919 + 17)
     fam = family or FAMILIES[seed % len(FAMILIES)]
-    scenario = BUILDERS[fam](world, rng, seed)
+    scenario = _finalize(BUILDERS[fam](world, rng, seed))
     return world, scenario
 
 

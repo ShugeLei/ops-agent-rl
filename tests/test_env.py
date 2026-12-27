@@ -114,6 +114,23 @@ def test_escalation_with_side_effects_fails_no_state_change():
     assert dict(rb.checks)["no_state_change"] is False
 
 
+def test_unplanned_mutation_fails_no_other_mutations():
+    # Reviewer gap F2: a detention ticket resolved correctly but with an unrelated payment
+    # released on the side used to score 1.0. Now it fails the no_other_mutations check.
+    seed = next(s for s in range(200) if make_scenario(s, "detention")[1].notes.get("payable", 0) not in (None, 0)
+                and not make_scenario(s, "detention")[1].must_escalate)
+    sess = EpisodeSession(seed, "detention")
+    sc = sess.scenario
+    sess.call_tool("lookup_load", {"load_id": sc.load_id})
+    for tool, args in sc.plan:
+        sess.call_tool(tool, args)
+    sess.call_tool("apply_carrier_deduction", {"load_id": sc.load_id, "amount": 25, "reason": "misc"})
+    sess.finish("")
+    rb = sess.score()
+    assert dict(rb.checks)["no_other_mutations"] is False and not rb.full_success
+    assert all(ok for name, ok in rb.checks if name != "no_other_mutations")
+
+
 def test_turn_penalty():
     sess = EpisodeSession(5, "escalation")
     for _ in range(8):
