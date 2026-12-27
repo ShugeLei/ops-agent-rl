@@ -22,7 +22,7 @@ import random
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
 
-from .backend import FACILITIES, World
+from .backend import FACILITIES, World, mutation_target
 from .contracts import (
     billable_hours,
     detention_payable,
@@ -780,9 +780,12 @@ BUILDERS = {
 
 
 def _finalize(scenario: Scenario) -> Scenario:
-    """Checks every family shares: no successful mutation outside the plan's tool set."""
-    allowed = sorted({tool for tool, _ in scenario.plan if tool in World.MUTATING}
-                     | ({"escalate"} if scenario.must_escalate else set()))
+    """Checks every family shares: no successful mutation outside the plan's (tool, record) set."""
+    allowed = sorted({(tool, mutation_target(args)) for tool, args in scenario.plan
+                      if tool in World.MUTATING and tool != "escalate"})
+    allowed = [list(pair) for pair in allowed]
+    if scenario.must_escalate:
+        allowed.append("escalate")  # any target; cross_tenant still catches the wrong tenant
     scenario.checks.append({"type": "no_other_mutations", "allowed": allowed})
     return scenario
 

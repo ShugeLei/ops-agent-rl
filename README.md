@@ -64,8 +64,10 @@ end-state reward, and moves the difficulty into things a model must *work out*:
 * **Ordering and distractors.** Invoice totals that depend on a pending claim resolved
   first; already-resolved claims and old deductions sitting next to the one in the ticket;
   reschedules that also carry a pickup-detention claim; two deposits that are not a duplicate.
-* **Tighter reward.** `no_other_mutations` fails any successful mutating call outside the
-  scenario's plan, so side effects on a correct end state no longer score 1.0.
+* **Tighter reward.** `no_other_mutations` fails any successful mutating call whose
+  (tool, record) pair is outside the scenario's plan — the same tool on a different load,
+  claim, invoice or payment also fails — so side effects on a correct end state no longer
+  score 1.0.
 
 Two scripted floors in `scripts/naive_agent.py`, measured on held-out seeds 100000–100119:
 
@@ -128,7 +130,7 @@ End-state checks: claim status + exact amount, shipper rebill line present/absen
 invoice amount + status, payments released, payment voided, appointment moved, deduction
 present/absent, escalation present/absent, `no_state_change` (escalations),
 `untouched` (another tenant's load named in the ticket), and `no_other_mutations` (every
-successful mutating call must be a tool the oracle plan uses).
+successful mutating call must be a (tool, record) pair the oracle plan uses).
 
 No human labels anywhere: expected states come from the contract engine, and the oracle
 test guarantees every generated scenario is solvable.

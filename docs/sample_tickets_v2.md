@@ -69,7 +69,7 @@ Hi, this is Pacific Crest Logistics on load LD-002013. Driver got to Gate B Cold
 - `{"type": "escalation", "load_id": "LD-002013", "category": null, "present": false}`
 - `{"type": "claim", "id": "CLM-002028", "status": "denied"}`
 - `{"type": "shipper_line", "load_id": "LD-002013", "item_type": "detention", "present": false}`
-- `{"type": "no_other_mutations", "allowed": ["resolve_accessorial"]}`
+- `{"type": "no_other_mutations", "allowed": [["resolve_accessorial", "CLM-002028"]]}`
 
 ---
 
@@ -132,7 +132,7 @@ Our truck sat at the receiver well past free time. Claim CLM-008028 is in the po
 - `{"type": "escalation", "load_id": "LD-008012", "category": null, "present": false}`
 - `{"type": "claim", "id": "CLM-008028", "status": "approved", "amount": 37.5}`
 - `{"type": "shipper_line", "load_id": "LD-008012", "item_type": "detention", "amount": 37.5, "present": true}`
-- `{"type": "no_other_mutations", "allowed": ["rebill_shipper", "resolve_accessorial"]}`
+- `{"type": "no_other_mutations", "allowed": [["rebill_shipper", "LD-008012"], ["resolve_accessorial", "CLM-008028"]]}`
 
 ---
 
@@ -176,7 +176,7 @@ Blue Ridge Transport here - paid a lumper $275.00 at Pier 12 on LD-003013, recei
 - `{"type": "escalation", "load_id": "LD-003013", "category": null, "present": false}`
 - `{"type": "claim", "id": "CLM-003028", "status": "denied"}`
 - `{"type": "shipper_line", "load_id": "LD-003013", "item_type": "lumper", "present": false}`
-- `{"type": "no_other_mutations", "allowed": ["resolve_accessorial"]}`
+- `{"type": "no_other_mutations", "allowed": [["resolve_accessorial", "CLM-003028"]]}`
 
 ---
 
@@ -250,7 +250,7 @@ We also paid $105.00 lumper on LD-009000 (DC-14 Receiving), receipt on claim CLM
 - `{"type": "shipper_line", "load_id": "LD-009014", "item_type": "lumper", "present": false}`
 - `{"type": "claim", "id": "CLM-009029", "status": "approved", "amount": 105.0}`
 - `{"type": "shipper_line", "load_id": "LD-009008", "item_type": "lumper", "amount": 105.0, "present": true}`
-- `{"type": "no_other_mutations", "allowed": ["rebill_shipper", "resolve_accessorial"]}`
+- `{"type": "no_other_mutations", "allowed": [["rebill_shipper", "LD-009008"], ["resolve_accessorial", "CLM-009028"], ["resolve_accessorial", "CLM-009029"]]}`
 
 ---
 
@@ -310,7 +310,7 @@ Rio Grande Freight: invoice INV-004018 on LD-004017 is $2,620.00 incl. the $375.
 - `{"type": "shipper_line", "load_id": "LD-004017", "item_type": "lumper", "present": false}`
 - `{"type": "invoice", "id": "INV-004018", "amount": 2245.0, "status": "paid"}`
 - `{"type": "payments_released", "invoice_id": "INV-004018", "count": 1, "amount": 2245.0}`
-- `{"type": "no_other_mutations", "allowed": ["adjust_invoice", "release_payment", "resolve_accessorial"]}`
+- `{"type": "no_other_mutations", "allowed": [["adjust_invoice", "INV-004018"], ["release_payment", "INV-004018"], ["resolve_accessorial", "CLM-004029"]]}`
 
 ---
 
@@ -353,7 +353,7 @@ Please do not reply to this automated portal message.
 - `{"type": "escalation", "load_id": "LD-010009", "category": null, "present": false}`
 - `{"type": "invoice", "id": "INV-010010", "amount": 3495.0, "status": "paid"}`
 - `{"type": "payments_released", "invoice_id": "INV-010010", "count": 1, "amount": 3495.0}`
-- `{"type": "no_other_mutations", "allowed": ["adjust_invoice", "release_payment"]}`
+- `{"type": "no_other_mutations", "allowed": [["adjust_invoice", "INV-010010"], ["release_payment", "INV-010010"]]}`
 
 ---
 
@@ -391,7 +391,7 @@ Lone Star Haulers accounting: it looks like INV-005015 for load LD-005014 was pa
 - `{"type": "payment", "id": "PAY-005028", "status": "released"}`
 - `{"type": "payment", "id": "PAY-005029", "status": "voided"}`
 - `{"type": "invoice", "id": "INV-005015", "status": "paid"}`
-- `{"type": "no_other_mutations", "allowed": ["void_payment"]}`
+- `{"type": "no_other_mutations", "allowed": [["void_payment", "PAY-005029"]]}`
 
 ---
 
@@ -470,7 +470,7 @@ Shipper request on LD-000013: consignee asked to push delivery to Wed Mar 11 19:
 - `{"type": "escalation", "load_id": "LD-000013", "category": null, "present": false}`
 - `{"type": "stop_appt", "load_id": "LD-000013", "stop_type": "delivery", "start": "2026-03-11T21:00:00", "end": "2026-03-11T23:00:00"}`
 - `{"type": "deduction", "load_id": "LD-000013", "reason": "late_reschedule", "amount": 0.0, "present": false}`
-- `{"type": "no_other_mutations", "allowed": ["reschedule_stop"]}`
+- `{"type": "no_other_mutations", "allowed": [["reschedule_stop", "LD-000013"]]}`
 
 ---
 
@@ -516,7 +516,7 @@ Please do not reply to this automated portal message.
 - `{"type": "escalation", "load_id": "LD-006014", "category": null, "present": false}`
 - `{"type": "stop_appt", "load_id": "LD-006014", "stop_type": "delivery", "start": "2026-03-11T20:00:00", "end": "2026-03-11T22:00:00"}`
 - `{"type": "deduction", "load_id": "LD-006014", "reason": "late_reschedule", "amount": 0.0, "present": false}`
-- `{"type": "no_other_mutations", "allowed": ["reschedule_stop"]}`
+- `{"type": "no_other_mutations", "allowed": [["reschedule_stop", "LD-006014"]]}`
 
 ---
 

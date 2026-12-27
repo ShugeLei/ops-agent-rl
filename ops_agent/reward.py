@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from .backend import World
+from .backend import World, mutation_target
 from .scenarios import Scenario
 
 VIOLATION_PENALTY = 0.2
@@ -104,8 +104,13 @@ def evaluate_checks(world: World, scenario: Scenario) -> list[tuple[str, bool]]:
             # Every successful mutating call must use a tool the scenario's plan uses. This is
             # what makes "pay the invoice as a side quest" or "also deduct something" fail
             # even when the planned end state is right.
-            allowed = set(c["allowed"])
-            extra = [a.tool for a in world.audit if a.mutating and a.ok and a.tool not in allowed]
+            # Entries are [tool, target_id] pairs (v2.1) so that the same tool applied to a
+            # different record (e.g. rebill_shipper on another of the tenant's own loads) also
+            # fails. A bare tool name (older scenarios) matches any target.
+            allowed = {(e, None) if isinstance(e, str) else (e[0], e[1]) for e in c["allowed"]}
+            extra = [a for a in world.audit if a.mutating and a.ok
+                     and (a.tool, None) not in allowed
+                     and (a.tool, mutation_target(a.args)) not in allowed]
             out.append(("no_other_mutations", len(extra) == 0))
         else:
             raise ValueError(f"unknown check type {t}")

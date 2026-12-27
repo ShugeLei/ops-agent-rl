@@ -538,3 +538,36 @@ def test_partial_payment_is_not_a_duplicate():
         sess.finish("")
         rb = sess.score()
         assert dict(rb.checks)["no_state_change"] is False and dict(rb.checks)["payment:released"] is False
+
+
+def test_no_other_mutations_catches_same_tool_on_other_load():
+    """Reviewer gap F2: the oracle plan plus rebill_shipper on a *different* own load must not score 1.0."""
+    from ops_agent.oracle import run_oracle
+    from ops_agent.scenarios import make_scenario
+    from ops_agent.reward import score
+    for seed in range(100000, 100200):
+        world, sc = make_scenario(seed)
+        if sc.family != "detention" or sc.must_escalate or not any(t == "rebill_shipper" for t, _ in sc.plan):
+            continue
+        planned = {a["load_id"] for t, a in sc.plan if t == "rebill_shipper"}
+        rows = world.conn.execute("SELECT id FROM loads WHERE brokerage_id=?", (world.brokerage_id,)).fetchall()
+        other = next((r[0] for r in rows if r[0] not in planned), None)
+        if other is None:
+            continue
+        for tool, args in sc.plan:
+            world.call(tool, args)
+        assert score(world, sc).full_success
+        world.call("rebill_shipper", {"load_id": other, "item_type": "detention", "amount": 10})
+        r = score(world, sc)
+        assert not r.full_success and dict(r.checks)["no_other_mutations"] is False
+        return
+    raise AssertionError("no suitable detention seed found")
+
+
+def test_run_episode_cap_covers_longest_heldout_plan():
+    import inspect
+    from ops_agent.agent_loop import run_episode
+    from ops_agent.scenarios import make_scenario
+    cap = inspect.signature(run_episode).parameters["max_model_calls"].default
+    longest = max(len(make_scenario(s)[1].plan) for s in range(100000, 100600))
+    assert cap >= longest + 2, (cap, longest)

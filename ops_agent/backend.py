@@ -68,6 +68,17 @@ class ToolError(Exception):
     pass
 
 
+TARGET_KEYS = ("load_id", "claim_id", "invoice_id", "payment_id")
+
+
+def mutation_target(args: dict) -> str | None:
+    """The record a mutating call acts on: the first id-typed argument present."""
+    for k in TARGET_KEYS:
+        if k in args:
+            return str(args[k])
+    return None
+
+
 @dataclass
 class AuditEntry:
     tool: str

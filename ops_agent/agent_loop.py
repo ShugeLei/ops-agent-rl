@@ -116,7 +116,7 @@ def _run_native(client, model, sess: EpisodeSession, messages, max_model_calls, 
     return n_calls, n_parse
 
 
-def run_episode(client: Any, model: str, seed: int, family: str | None = None, max_model_calls: int = 12,
+def run_episode(client: Any, model: str, seed: int, family: str | None = None, max_model_calls: int = 20,
                 temperature: float = 0.2, max_tokens: int = 700, keep_messages: bool = True,
                 extra_body: dict | None = None, protocol: str = "json") -> EpisodeResult:
     if protocol not in PROTOCOLS:
