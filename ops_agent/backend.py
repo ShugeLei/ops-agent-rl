@@ -126,7 +126,7 @@ class World:
                 proof_required=rng.random() < 0.7,
                 detention_billable=rng.random() < 0.8,
                 lumper_reimbursable=rng.random() < 0.85,
-                lumper_cap=rng.choice([150.0, 200.0, 250.0, 300.0]),
+                lumper_cap=rng.choice([150.0, 200.0, 250.0, 300.0, 400.0, 500.0]),
                 late_reschedule_fee=rng.choice([75.0, 100.0, 150.0, 200.0]),
                 notice_hours=rng.choice([12.0, 24.0, 24.0, 48.0]),
                 payment_terms_days=rng.choice([30, 30, 45]),

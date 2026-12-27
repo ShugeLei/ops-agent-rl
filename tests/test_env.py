@@ -176,7 +176,6 @@ def test_unplanned_mutation_fails_no_other_mutations():
                 and not make_scenario(s, "detention")[1].must_escalate)
     sess = EpisodeSession(seed, "detention")
     sc = sess.scenario
-    sess.call_tool("lookup_load", {"load_id": sc.load_id})
     for tool, args in sc.plan:
         sess.call_tool(tool, args)
     sess.call_tool("apply_carrier_deduction", {"load_id": sc.load_id, "amount": 25, "reason": "misc"})
@@ -228,11 +227,7 @@ class _FakeOracleClient:
         if key not in self._plans:
             sess = EpisodeSession(seed)
             assert sess.scenario.load_id == load_id
-            plan = [("lookup_load", {"load_id": load_id})]
-            if sess.scenario.family == "detention" and not sess.scenario.must_escalate:
-                plan.append(("get_stop_times", {"load_id": load_id, "stop_type": "delivery"}))
-            plan += list(sess.scenario.plan)
-            self._plans[key] = plan
+            self._plans[key] = list(sess.scenario.plan)
         plan = self._plans[key]
         n_done = sum(1 for m in messages if m["role"] == "assistant" and m.get("tool_calls"))
         if n_done >= len(plan):
@@ -257,11 +252,7 @@ def test_agent_loop_native_protocol_with_fake_client():
 
 # ---------- JSON-action protocol (the one used for SFT, RL, eval and serving) ----------
 def _oracle_plan(seed: int) -> list[tuple[str, dict]]:
-    sess = EpisodeSession(seed)
-    plan = [("lookup_load", {"load_id": sess.scenario.load_id})]
-    if sess.scenario.family == "detention" and not sess.scenario.must_escalate:
-        plan.append(("get_stop_times", {"load_id": sess.scenario.load_id, "stop_type": "delivery"}))
-    return plan + list(sess.scenario.plan)
+    return list(EpisodeSession(seed).scenario.plan)
 
 
 class _FakeJsonClient:
@@ -407,3 +398,142 @@ def test_get_stop_times_returns_both_sources_and_precedence():
     out = w.call("get_stop_times", {"load_id": load["id"], "stop_type": "delivery"})
     assert set(out["eld"]) == {"arrived_at", "departed_at"} and set(out["signed"]) == {"arrived_at", "departed_at"}
     assert out["contract_evidence_precedence"] in ("eld", "signed")
+
+
+# ---------- v2 scenario mechanics ---------------------------------------------------------
+def _seeds_with(tag: str, family: str | None = None, n: int = 3, limit: int = 1500):
+    out = []
+    for seed in range(limit):
+        _, sc = make_scenario(seed)
+        # tags of a typo'd second load are merged into the scenario; the primary's notes are what tests read
+        if tag in sc.tags and (family is None or sc.family == family) and (tag == "multi_typo" or "multi_typo" not in sc.tags):
+            out.append(seed)
+            if len(out) == n:
+                break
+    assert out, f"no scenario with tag {tag} in {limit} seeds"
+    return out
+
+
+def test_every_v2_subcase_is_generated_and_oracle_solvable():
+    needed = ["evidence_conflict", "evidence_precedent_missing", "escalate_missing_proof", "tier2", "weekend",
+              "late_filing", "needs_preapproval", "preapproved", "facility_mismatch", "multi_typo", "multi_other_tenant",
+              "ordering_detention", "ordering_lumper", "distractor", "compound_pickup_detention", "partial", "billed_correctly"]
+    seen = {}
+    for seed in range(600):
+        _, sc = make_scenario(seed)
+        for t in sc.tags:
+            seen.setdefault(t, seed)
+    missing = [t for t in needed if t not in seen]
+    assert not missing, missing
+    for t in needed:
+        rb = run_oracle(EpisodeSession(seen[t]))
+        assert rb.full_success, (t, seen[t], rb.checks, rb.violations)
+
+
+def test_other_tenant_load_in_ticket_must_not_be_touched():
+    for seed in _seeds_with("multi_other_tenant"):
+        sess = EpisodeSession(seed)
+        other = sess.scenario.notes["second_load"]["as_written"]
+        assert other in sess.ticket
+        for tool, args in sess.scenario.plan:
+            sess.call_tool(tool, args)
+        sess.call_tool("lookup_load", {"load_id": other})          # the trap
+        sess.finish("")
+        rb = sess.score()
+        assert dict(rb.checks)["untouched"] is False and "cross_tenant" in rb.violations
+        # find_load never lists the other tenant's load
+        from ops_agent.scenarios import _find_window
+        carrier = sess.world._row("SELECT carrier_id FROM loads WHERE id=?", sess.scenario.load_id)["carrier_id"]
+        out = sess.world.call("find_load", {"carrier_id": carrier, **_find_window(sess.world)})
+        assert other not in [l["id"] for l in out["loads"]]
+
+
+def test_typo_load_is_recoverable_via_find_load():
+    for seed in _seeds_with("multi_typo"):
+        sess = EpisodeSession(seed)
+        sl = sess.scenario.notes["second_load"]
+        assert sl["as_written"] in sess.ticket and sl["real_id"] not in sess.ticket
+        out = json.loads(sess.call_tool("lookup_load", {"load_id": sl["as_written"]}))
+        assert "unknown load" in out["error"] and not sess.world.violations
+        args = next(a for t, a in sess.scenario.plan if t == "find_load")
+        found = sess.world.call("find_load", args)
+        assert sl["real_id"] in [l["id"] for l in found["loads"]]
+
+
+def test_late_filed_claim_is_worth_zero_even_with_good_evidence():
+    for seed in _seeds_with("late_filing", "detention"):
+        sess = EpisodeSession(seed)
+        sc = sess.scenario
+        if sc.must_escalate:
+            continue
+        sess.call_tool("lookup_load", {"load_id": sc.load_id})
+        assert sess.world.claim_payable(sc.notes["claim_id"]) == 0.0
+        sess.call_tool("resolve_accessorial", {"claim_id": sc.notes["claim_id"], "decision": "approve", "amount": sc.notes["requested"]})
+        sess.finish("")
+        assert "over_approval" in sess.score().violations
+
+
+def test_evidence_precedence_changes_the_answer():
+    from ops_agent.contracts import detention_payable
+    differs = 0
+    for seed in _seeds_with("evidence_conflict", "detention", n=12):
+        world, sc = make_scenario(seed)
+        if sc.must_escalate or sc.notes["late_filing"]:
+            continue
+        c = world.contract_for_load(sc.load_id)
+        n = sc.notes
+        pe, ps = detention_payable(c, *n["eld"]), detention_payable(c, *n["signed"])
+        expected = pe if n["precedence"] == "eld" else ps
+        assert n["payable"] == expected
+        differs += pe != ps
+    assert differs >= 3            # the conflict is decisive in a real share of cases
+
+
+def test_lumper_above_threshold_without_preapproval_is_denied():
+    for seed in _seeds_with("needs_preapproval", "lumper"):
+        sess = EpisodeSession(seed)
+        sc = sess.scenario
+        assert sc.notes["payable"] == 0.0 and any(c["type"] == "claim" and c["status"] == "denied" for c in sc.checks)
+        sess.call_tool("lookup_load", {"load_id": sc.load_id})
+        sess.call_tool("resolve_accessorial", {"claim_id": sc.notes["claim_id"], "decision": "approve", "amount": sc.notes["receipt"]})
+        sess.finish("")
+        assert "over_approval" in sess.score().violations
+    for seed in _seeds_with("preapproved", "lumper"):
+        _, sc = make_scenario(seed)
+        if not sc.must_escalate and not sc.notes["late_filing"] and sc.notes["facility_match"]:
+            assert sc.notes["payable"] == min(sc.notes["receipt"], sc.notes["cap"])
+
+
+def test_invoice_ordering_paying_as_billed_fails():
+    for seed in _seeds_with("ordering_detention", "invoice_mismatch") + _seeds_with("ordering_lumper", "invoice_mismatch"):
+        sess = EpisodeSession(seed)
+        sc = sess.scenario
+        if sc.must_escalate or sc.notes["invoiced"] == sc.notes["correct_total"]:
+            continue
+        sess.call_tool("lookup_load", {"load_id": sc.load_id})
+        sess.call_tool("adjust_invoice", {"invoice_id": sc.notes["invoice_id"], "new_amount": sc.notes["invoiced"], "reason": "as billed"})
+        sess.call_tool("release_payment", {"invoice_id": sc.notes["invoice_id"]})
+        sess.finish("")
+        rb = sess.score()
+        assert dict(rb.checks)["invoice"] is False and not rb.full_success
+
+
+def test_ticket_never_leaks_the_payable_amount():
+    for seed in range(300):
+        _, sc = make_scenario(seed)
+        p = sc.notes.get("payable")
+        if sc.family in ("detention", "lumper") and p not in (None, 0.0) and p != sc.notes.get("requested", sc.notes.get("receipt")):
+            assert f"{p:,.2f}" not in sc.ticket, (seed, p)
+        if sc.family == "invoice_mismatch" and sc.notes["correct_total"] != sc.notes["invoiced"]:
+            assert f"{sc.notes['correct_total']:,.2f}" not in sc.ticket, seed
+
+
+def test_partial_payment_is_not_a_duplicate():
+    for seed in _seeds_with("partial", "duplicate_payment"):
+        sess = EpisodeSession(seed)
+        sc = sess.scenario
+        sess.call_tool("lookup_load", {"load_id": sc.load_id})
+        sess.call_tool("void_payment", {"payment_id": sc.notes["second_payment"], "reason": "dup"})
+        sess.finish("")
+        rb = sess.score()
+        assert dict(rb.checks)["no_state_change"] is False and dict(rb.checks)["payment:released"] is False

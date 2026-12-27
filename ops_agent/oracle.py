@@ -12,11 +12,8 @@ from .session import EpisodeSession
 
 
 def run_oracle(session: EpisodeSession) -> RewardBreakdown:
-    s = session.scenario
-    session.call_tool("lookup_load", {"load_id": s.load_id})
-    if s.family == "detention" and not s.must_escalate:
-        session.call_tool("get_stop_times", {"load_id": s.load_id, "stop_type": "delivery"})
-    for tool, args in s.plan:
+    """The plan is complete (lookup_load and policy reads included), so just replay it."""
+    for tool, args in session.scenario.plan:
         session.call_tool(tool, args)
     session.finish("Resolved per policy.")
     return session.score()
@@ -36,7 +33,7 @@ def __main__():
         rb = run_oracle(sess)
         if not rb.full_success:
             bad += 1
-            print(f"seed={seed} family={sess.scenario.family} reward={rb.reward} checks={rb.checks} viol={rb.violations}")
+            print(f"seed={seed} family={sess.scenario.family} tags={sess.scenario.tags} reward={rb.reward} checks={rb.checks} viol={rb.violations}")
     print(f"{args.seeds - bad}/{args.seeds} scenarios solved by oracle; families={FAMILIES}")
 
 
