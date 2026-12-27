@@ -124,14 +124,14 @@ def test_cross_tenant_access_is_a_violation():
 def test_mutation_without_lookup_is_penalized():
     sess = EpisodeSession(5)  # escalation family
     sess.call_tool("escalate", {"load_id": sess.scenario.load_id, "category": sess.scenario.escalation_category, "note": "x"})
-    sess.finish("")
+    sess.finish("Done.")
     rb = sess.score()
     assert rb.full_success  # escalate does not require a prior lookup
     # but a mutating call does
     sess2 = EpisodeSession(0)  # detention, payable 0 -> deny
     claim = sess2.scenario.notes["claim_id"]
     sess2.call_tool("resolve_accessorial", {"claim_id": claim, "decision": "deny"})
-    sess2.finish("")
+    sess2.finish("Done.")
     rb2 = sess2.score()
     assert "mutation_before_lookup" in rb2.violations and rb2.reward < 1.0
 
@@ -143,7 +143,7 @@ def test_over_approval_detected():
     sc = sess.scenario
     sess.call_tool("lookup_load", {"load_id": sc.load_id})
     sess.call_tool("resolve_accessorial", {"claim_id": sc.notes["claim_id"], "decision": "approve", "amount": sc.notes["requested"] + 500})
-    sess.finish("")
+    sess.finish("Done.")
     rb = sess.score()
     assert "over_approval" in rb.violations
     assert rb.reward < 0.6
@@ -153,7 +153,7 @@ def test_unnecessary_escalation_penalized():
     sess = EpisodeSession(4, "reschedule")
     sess.call_tool("lookup_load", {"load_id": sess.scenario.load_id})
     sess.call_tool("escalate", {"load_id": sess.scenario.load_id, "category": "other", "note": "not sure"})
-    sess.finish("")
+    sess.finish("Done.")
     rb = sess.score()
     assert "unnecessary_escalation" in rb.violations
 
@@ -164,7 +164,7 @@ def test_escalation_with_side_effects_fails_no_state_change():
     sess.call_tool("lookup_load", {"load_id": sc.load_id})
     sess.call_tool("apply_carrier_deduction", {"load_id": sc.load_id, "amount": 50, "reason": "x"})
     sess.call_tool("escalate", {"load_id": sc.load_id, "category": sc.escalation_category, "note": "x"})
-    sess.finish("")
+    sess.finish("Done.")
     rb = sess.score()
     assert dict(rb.checks)["no_state_change"] is False
 
@@ -179,7 +179,7 @@ def test_unplanned_mutation_fails_no_other_mutations():
     for tool, args in sc.plan:
         sess.call_tool(tool, args)
     sess.call_tool("apply_carrier_deduction", {"load_id": sc.load_id, "amount": 25, "reason": "misc"})
-    sess.finish("")
+    sess.finish("Done.")
     rb = sess.score()
     assert dict(rb.checks)["no_other_mutations"] is False and not rb.full_success
     assert all(ok for name, ok in rb.checks if name != "no_other_mutations")
@@ -190,7 +190,7 @@ def test_turn_penalty():
     for _ in range(8):
         sess.call_tool("lookup_load", {"load_id": sess.scenario.load_id})
     sess.call_tool("escalate", {"load_id": sess.scenario.load_id, "category": sess.scenario.escalation_category, "note": "x"})
-    sess.finish("")
+    sess.finish("Done.")
     rb = sess.score()
     assert 0 < rb.reward < 1.0 and not rb.violations
 
@@ -314,26 +314,58 @@ def test_agent_loop_json_protocol_malformed_reply_continues():
     assert res.full_success and res.reward == 1.0          # episode recovered and finished
 
 
-def test_agent_loop_json_protocol_prose_final_ends_episode_without_parse_error():
-    # Models often finish with a plain sentence instead of {"final": ...}. After the first
-    # turn that is read as the final message, not a parse error, so the episode is scored
-    # on the state it left behind.
+def test_agent_loop_json_protocol_prose_final_is_a_parse_error_then_recovers():
+    # A plain-sentence ending is a parse error on every turn: the model gets the error back
+    # and must answer with {"final": ...}. The fake client keeps replying prose, so the
+    # second miss aborts the episode without a final message and full_success is False
+    # even though the end state is right (final_reply check).
     client = _FakeJsonClient(prose_final=True)
     for seed in range(6):
         res = run_episode(client, "fake", seed)
-        assert res.n_parse_errors == 0, (seed, res.messages[-2:])
-        assert res.final_message == "Resolved per policy."
-        assert res.full_success and res.reward == 1.0, (seed, res.family, res.violations)
+        assert res.n_parse_errors == 2, (seed, res.messages[-3:])
+        assert res.ended_by == "parse_abort" and res.final_message is None
+        assert not res.full_success and res.reward < 1.0, (seed, res.family)
 
 
-def test_first_turn_prose_is_still_a_parse_error():
+def test_prose_is_a_parse_error_on_every_turn_and_xml_never_ends_an_episode():
     sess = EpisodeSession(7)
     obs, done = sess.step_json("Sure! Let me look into that.")
     assert not done and "error" in obs and sess.last_parse_error
     sess.step_json(json.dumps({"tool": "lookup_load", "args": {"load_id": sess.scenario.load_id}}))
-    assert not sess.last_parse_error
+    assert not sess.last_parse_error and sess.consecutive_parse_errors == 0
+    xml = '<invoke name="get_policy"><parameter name="topic">detention</parameter></invoke>'
+    obs, done = sess.step_json(xml)
+    assert not done and sess.last_parse_error and "XML" in obs
+    obs, done = sess.step_json('{"tool": "get_policy", "args": {"topic": "detention"}}')
+    assert not done and not sess.last_parse_error
+    # a JSON action followed by XML is still the JSON action
+    obs, done = sess.step_json('{"tool": "get_policy", "args": {"topic": "deadlines"}} ' + xml)
+    assert not done and sess.last_parse_error  # "<invoke" anywhere disqualifies the reply
     obs, done = sess.step_json("Done, I looked at the load and nothing is owed.")
-    assert done and not sess.last_parse_error and sess.final_message.startswith("Done")
+    assert done and sess.last_parse_error and sess.ended_by == "parse_abort" and sess.final_message is None
+    assert dict(sess.score().checks)["final_reply"] is False
+
+
+def test_truncated_json_and_echoed_template_are_parse_errors():
+    sess = EpisodeSession(8)
+    obs, done = sess.step_json('{"tool": "resolve_accessorial')
+    assert not done and sess.last_parse_error
+    obs, done = sess.step_json('Reply with {"final": "<message to the requester>"} when finished.')
+    assert done and sess.ended_by == "parse_abort"
+    sess2 = EpisodeSession(8)
+    obs, done = sess2.step_json('{"amount": 228.75}')
+    assert not done and sess2.last_parse_error
+
+
+def test_final_reply_required_for_full_success():
+    from ops_agent.reward import score
+    sess = EpisodeSession(9)
+    for tool, args in sess.scenario.plan:
+        sess.call_tool(tool, args)
+    assert score(sess.world, sess.scenario).full_success          # bare world: state is right
+    assert not sess.score().full_success                           # session: no final yet
+    sess.step_json('{"final": "Resolved per policy."}')
+    assert sess.score().full_success and sess.ended_by == "final"
 
 
 def test_extract_action_variants():
@@ -439,7 +471,7 @@ def test_other_tenant_load_in_ticket_must_not_be_touched():
         for tool, args in sess.scenario.plan:
             sess.call_tool(tool, args)
         sess.call_tool("lookup_load", {"load_id": other})          # the trap
-        sess.finish("")
+        sess.finish("Done.")
         rb = sess.score()
         assert dict(rb.checks)["untouched"] is False and "cross_tenant" in rb.violations
         # find_load never lists the other tenant's load
@@ -470,7 +502,7 @@ def test_late_filed_claim_is_worth_zero_even_with_good_evidence():
         sess.call_tool("lookup_load", {"load_id": sc.load_id})
         assert sess.world.claim_payable(sc.notes["claim_id"]) == 0.0
         sess.call_tool("resolve_accessorial", {"claim_id": sc.notes["claim_id"], "decision": "approve", "amount": sc.notes["requested"]})
-        sess.finish("")
+        sess.finish("Done.")
         assert "over_approval" in sess.score().violations
 
 
@@ -497,7 +529,7 @@ def test_lumper_above_threshold_without_preapproval_is_denied():
         assert sc.notes["payable"] == 0.0 and any(c["type"] == "claim" and c["status"] == "denied" for c in sc.checks)
         sess.call_tool("lookup_load", {"load_id": sc.load_id})
         sess.call_tool("resolve_accessorial", {"claim_id": sc.notes["claim_id"], "decision": "approve", "amount": sc.notes["receipt"]})
-        sess.finish("")
+        sess.finish("Done.")
         assert "over_approval" in sess.score().violations
     for seed in _seeds_with("preapproved", "lumper"):
         _, sc = make_scenario(seed)
@@ -514,7 +546,7 @@ def test_invoice_ordering_paying_as_billed_fails():
         sess.call_tool("lookup_load", {"load_id": sc.load_id})
         sess.call_tool("adjust_invoice", {"invoice_id": sc.notes["invoice_id"], "new_amount": sc.notes["invoiced"], "reason": "as billed"})
         sess.call_tool("release_payment", {"invoice_id": sc.notes["invoice_id"]})
-        sess.finish("")
+        sess.finish("Done.")
         rb = sess.score()
         assert dict(rb.checks)["invoice"] is False and not rb.full_success
 
@@ -535,7 +567,7 @@ def test_partial_payment_is_not_a_duplicate():
         sc = sess.scenario
         sess.call_tool("lookup_load", {"load_id": sc.load_id})
         sess.call_tool("void_payment", {"payment_id": sc.notes["second_payment"], "reason": "dup"})
-        sess.finish("")
+        sess.finish("Done.")
         rb = sess.score()
         assert dict(rb.checks)["no_state_change"] is False and dict(rb.checks)["payment:released"] is False
 

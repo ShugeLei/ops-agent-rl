@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections import Counter
 import statistics as st
 import sys
 from collections import defaultdict
@@ -42,6 +43,8 @@ def summarize(rows: list[dict]) -> dict:
         "tool_calls": round(st.mean(r["n_tool_calls"] for r in rows), 2),
         "parse_error_rate": round(sum(1 for r in rows if r.get("n_parse_errors", 0)) / len(rows), 4),
         "parse_errors_per_ticket": round(st.mean(r.get("n_parse_errors", 0) for r in rows), 3),
+        "ended_by": dict(sorted(Counter(r.get("ended_by") or "unknown" for r in rows).items())),
+        "parse_abort_rate": round(sum(1 for r in rows if r.get("ended_by") == "parse_abort") / len(rows), 4),
         "p50_latency_s": round(st.median(lat), 2),
         "p90_latency_s": round(sorted(lat)[int(0.9 * (len(lat) - 1))], 2),
         "tokens_per_ticket": round(st.mean(r["prompt_tokens"] + r["completion_tokens"] for r in rows)),

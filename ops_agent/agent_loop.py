@@ -42,6 +42,7 @@ class EpisodeResult:
     messages: list[dict] = field(default_factory=list)
     final_message: str | None = None
     error: str | None = None
+    ended_by: str | None = None
 
     def to_dict(self) -> dict:
         return self.__dict__
@@ -133,14 +134,15 @@ def run_episode(client: Any, model: str, seed: int, family: str | None = None, m
         n_calls, n_parse = runner(client, model, sess, messages, max_model_calls, temperature, max_tokens,
                                   extra_body, counts)
         if not sess.finished:
-            sess.finish("")  # ran out of model calls
+            sess.finish("", ended_by="model_cap")  # ran out of model calls
     except Exception as e:  # noqa: BLE001 - score the episode, don't kill the batch
         error = f"{type(e).__name__}: {e}"
-        sess.finish("")
+        sess.finish("", ended_by="error")
     rb = sess.score()
     return EpisodeResult(
         seed=seed, family=sess.scenario.family, reward=rb.reward, full_success=rb.full_success,
         violations=rb.violations, n_tool_calls=rb.n_tool_calls, n_model_calls=n_calls, n_parse_errors=n_parse,
         latency_s=round(time.perf_counter() - t0, 3), prompt_tokens=counts["p"], completion_tokens=counts["c"],
         protocol=protocol, messages=messages if keep_messages else [], final_message=sess.final_message, error=error,
+        ended_by=sess.ended_by,
     )

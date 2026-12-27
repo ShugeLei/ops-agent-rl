@@ -55,10 +55,10 @@ def main() -> None:
             rec = {"messages": res.messages, "protocol": args.protocol,
                    "meta": {"seed": res.seed, "family": res.family, "reward": res.reward,
                             "violations": res.violations, "n_tool_calls": res.n_tool_calls,
-                            "n_parse_errors": res.n_parse_errors, "model": args.model}}
+                            "n_parse_errors": res.n_parse_errors, "ended_by": res.ended_by, "model": args.model}}
             if args.protocol == "native":
                 rec["tools"] = openai_tools()
-            if res.error is None and res.reward >= threshold:
+            if res.error is None and res.reward >= threshold and res.ended_by == "final":
                 kept[res.family] += 1
                 fo.write(json.dumps(rec) + "\n")
             else:

@@ -168,12 +168,21 @@ Why: the model should never meet a format at serve time that it was not trained 
 verifiers v1 harness treats each reply as text, so training is JSON by construction; making
 SFT traces, eval and the serving loop speak the same protocol removes the train/serve gap
 and the dependency on any provider's tool-calling parser. The parser (`EpisodeSession.extract_action`)
-tolerates a ```json fence and prose around the object. A reply with no decodable object
-is a parse error on the first turn (it costs a turn and returns an error observation);
-after the first turn it is read as the final message to the requester, because models
-routinely finish with a sentence instead of `{"final": ...}` and the episode should be
-scored on the state they left, not on the closing format. `eval.py` reports the
-parse-error rate so formatting failures are never mistaken for reasoning failures.
+tolerates a ```json fence and prose around the object, and ignores the prompt's own
+placeholder examples. Anything that is not a JSON action — prose, an XML/`<invoke>` tool
+call, truncated JSON, degenerate output — is a parse error on **every** turn: the model
+gets an error observation back and may recover; two parse errors in a row abort the
+episode with no final message (`ended_by = "parse_abort"`). An episode ends normally only
+through `{"final": ...}`, and the `final_reply` check makes that part of full success, so a
+correct end state reached by accident (an XML reply that the old harness read as "done")
+can no longer score 1.0. `eval.py` reports `parse_error_rate`, `parse_abort_rate` and the
+`ended_by` histogram so formatting failures are never mistaken for reasoning failures.
+
+History: the first v2 harness treated any non-JSON reply after turn 1 as the final message.
+On the v2 baseline Sonnet 5.5 wrote 94 of 200 episodes' last reply as an XML tool call, the
+harness ended those episodes and 89 failed — 86 % of its failures — which made Sonnet
+(0.485) look weaker than Haiku (0.82). Those numbers are not a capability baseline and were
+discarded.
 
 `agent_loop.py` keeps a `--protocol native` mode (OpenAI function calling) only for
 comparing against API models that are strongest with native tools; it is not used for

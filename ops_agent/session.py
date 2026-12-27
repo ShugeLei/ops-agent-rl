@@ -23,6 +23,8 @@ class EpisodeSession:
         self.final_message: str | None = None
         self.n_replies = 0                 # assistant replies seen by step_json
         self.last_parse_error = False      # set by step_json for the loop's parse-error count
+        self.consecutive_parse_errors = 0
+        self.ended_by: str | None = None   # final | parse_abort | tool_cap | model_cap | error
 
     # ---- prompts -------------------------------------------------------------------
     @property
@@ -43,7 +45,8 @@ class EpisodeSession:
         return (
             f"{self.ticket}\n\nAvailable tools:\n{tools_as_text()}\n\n"
             'Reply with exactly one JSON object per turn: {"tool": "<name>", "args": {...}} to call a tool, '
-            'or {"final": "<message to the requester>"} when finished.\n'
+            'or {"final": "<message to the requester>"} when finished. No other format is accepted: '
+            'no XML or <invoke> tags, no prose-only replies.\n'
             'Example of the last turn: {"final": "Approved detention of $120.00 on LD-123004 and rebilled the shipper."}'
         )
 
@@ -53,6 +56,7 @@ class EpisodeSession:
             return json.dumps({"error": "episode already finished"})
         if len(self.world.audit) >= self.max_tool_calls:
             self.finished = True
+            self.ended_by = "tool_cap"
             return json.dumps({"error": "tool-call budget exhausted; episode ended"})
         try:
             result = self.world.call(name, args or {})
@@ -60,12 +64,19 @@ class EpisodeSession:
         except ToolError as e:
             return json.dumps({"error": str(e)})
 
-    @staticmethod
-    def extract_action(reply: str) -> dict | None:
-        """Pull the first top-level JSON object out of a reply.
+    PLACEHOLDER_ACTIONS = ({"final": "<message to the requester>"}, {"tool": "<name>", "args": {}})
+    PARSE_ERROR_OBS = json.dumps({"error": "reply must be exactly one JSON object: "
+                                           '{"tool": "<name>", "args": {...}} or {"final": "<message>"}. '
+                                           "XML/<invoke> tool calls and prose-only replies are not accepted."})
+    MAX_CONSECUTIVE_PARSE_ERRORS = 2
+
+    @classmethod
+    def extract_action(cls, reply: str) -> dict | None:
+        """Pull the first real action object out of a reply.
 
         Tolerates a ```json fence, prose before or after the object, and trailing text.
-        Returns None when no JSON object can be decoded.
+        Skips the prompt's own placeholder examples (a model echoing the instructions is
+        not acting). Returns None when no action object can be decoded.
         """
         text = (reply or "").strip()
         if "```" in text:
@@ -84,7 +95,7 @@ class EpisodeSession:
             except json.JSONDecodeError:
                 start = text.find("{", start + 1)
                 continue
-            if isinstance(obj, dict):
+            if isinstance(obj, dict) and obj not in cls.PLACEHOLDER_ACTIONS:
                 return obj
             start = text.find("{", start + 1)
         return None
@@ -92,36 +103,43 @@ class EpisodeSession:
     def step_json(self, reply: str) -> tuple[str | None, bool]:
         """Parse a JSON action reply. Returns (observation, done).
 
-        A reply with no JSON object at all is a parse error on the first turn (the model
-        has not acted yet), but after that it is read as the final message to the
-        requester: models that finish with prose instead of {"final": ...} end the episode
-        normally and are scored on the state they left behind.
+        Any reply that is not a JSON action (prose, XML/<invoke> tool calls, truncated JSON,
+        degenerate output) is a parse error on every turn: the model gets the error back as
+        the observation and may recover. Two parse errors in a row abort the episode with no
+        final message (ended_by="parse_abort"), which fails the final_reply check. An episode
+        ends normally only through {"final": ...}.
         """
         self.n_replies += 1
         self.last_parse_error = False
-        action = self.extract_action(reply)
-        if action is None:
-            if self.n_replies > 1 and (reply or "").strip():
-                self.finish((reply or "").strip())
-                return None, True
+        action = None if "<invoke" in (reply or "") else self.extract_action(reply)
+        if action is None or ("final" not in action and "tool" not in action):
             self.last_parse_error = True
-            return json.dumps({"error": "reply must contain a single JSON object: "
-                                        '{"tool": name, "args": {...}} or {"final": "..."}'}), False
+            self.consecutive_parse_errors += 1
+            if self.consecutive_parse_errors >= self.MAX_CONSECUTIVE_PARSE_ERRORS:
+                self.finished = True
+                self.ended_by = "parse_abort"
+                return None, True
+            return self.PARSE_ERROR_OBS, False
+        self.consecutive_parse_errors = 0
         if "final" in action:
             self.finish(str(action["final"]))
             return None, True
-        if "tool" not in action:
-            return json.dumps({"error": "missing 'tool' or 'final'"}), False
         obs = self.call_tool(action["tool"], action.get("args") or {})
         return obs, self.finished
 
-    def finish(self, message: str) -> None:
+    def finish(self, message: str, ended_by: str = "final") -> None:
         self.finished = True
         self.final_message = message
+        self.ended_by = ended_by
+
+    @property
+    def final_ok(self) -> bool:
+        """The episode ended through a non-empty {"final": ...} reply."""
+        return self.ended_by == "final" and bool((self.final_message or "").strip())
 
     # ---- scoring -------------------------------------------------------------------
     def score(self) -> RewardBreakdown:
-        return score(self.world, self.scenario)
+        return score(self.world, self.scenario, final_ok=self.final_ok)
 
     @property
     def n_tool_calls(self) -> int:

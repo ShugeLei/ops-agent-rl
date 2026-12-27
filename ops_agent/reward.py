@@ -117,8 +117,14 @@ def evaluate_checks(world: World, scenario: Scenario) -> list[tuple[str, bool]]:
     return out
 
 
-def score(world: World, scenario: Scenario) -> RewardBreakdown:
+def score(world: World, scenario: Scenario, final_ok: bool | None = None) -> RewardBreakdown:
+    """End-state reward. `final_ok` (from the session) adds the `final_reply` check: an
+    episode that never produced a {"final": ...} message — aborted on parse errors, ran
+    out of calls, or just stopped — cannot be a full success even if the state is right.
+    Scoring a bare world (oracle, unit tests) leaves it out."""
     checks = evaluate_checks(world, scenario)
+    if final_ok is not None:
+        checks.append(("final_reply", bool(final_ok)))
     violations = list(world.violations)
     escalated = any(a.tool == "escalate" and a.ok for a in world.audit)
     if escalated and not scenario.must_escalate:
