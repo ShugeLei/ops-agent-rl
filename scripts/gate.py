@@ -33,14 +33,19 @@ def gate_eval(path: str, min_success: float, max_success: float, max_parse_error
     o = s["overall"]
     n = o["n"]
     print(f"{path}: n={n} full_success={o['full_success']} parse_error_rate={o.get('parse_error_rate')} "
+          f"parse_abort_rate={o.get('parse_abort_rate')} ended_by={o.get('ended_by')} "
           f"errors={o['errors']} tool_calls={o['tool_calls']} violation_rate={o['violation_rate']}")
     if n == 0:
         fail("no episodes")
     if o["errors"] / n > max_error_rate:
         fail(f"API/runtime error rate {o['errors']}/{n} above {max_error_rate}")
-    pe = o.get("parse_error_rate", 0.0)
+    # Under protocol v2.1 a parse error is recoverable (the model gets an error observation
+    # and continues), so the gate is on episodes *lost* to format: parse_abort_rate. The
+    # per-episode parse_error_rate is printed above and still gated when parse_abort_rate
+    # is absent (results produced by the older harness).
+    pe = o.get("parse_abort_rate", o.get("parse_error_rate", 0.0))
     if pe > max_parse_error:
-        fail(f"parse_error_rate {pe} above {max_parse_error}: protocol/prompt problem, not model skill")
+        fail(f"parse_abort_rate {pe} above {max_parse_error}: protocol/prompt problem, not model skill")
     if o["tool_calls"] < min_tool_calls:
         fail(f"mean tool calls {o['tool_calls']} below {min_tool_calls}: model is not using tools")
     if o["full_success"] < min_success:
