@@ -45,6 +45,9 @@ def summarize(rows: list[dict]) -> dict:
         "parse_errors_per_ticket": round(st.mean(r.get("n_parse_errors", 0) for r in rows), 3),
         "ended_by": dict(sorted(Counter(r.get("ended_by") or "unknown" for r in rows).items())),
         "parse_abort_rate": round(sum(1 for r in rows if r.get("ended_by") == "parse_abort") / len(rows), 4),
+        "finish_reasons": dict(sorted(Counter(str(t.get("finish_reason")) for r in rows for t in r.get("turns", [])).items())),
+        "empty_or_short_replies": sum(1 for r in rows for t in r.get("turns", []) if t.get("chars", 99) < 20),
+        "model_calls_per_ticket": round(st.mean(len(r.get("turns", [])) or r.get("n_model_calls", 0) for r in rows), 2),
         "p50_latency_s": round(st.median(lat), 2),
         "p90_latency_s": round(sorted(lat)[int(0.9 * (len(lat) - 1))], 2),
         "tokens_per_ticket": round(st.mean(r["prompt_tokens"] + r["completion_tokens"] for r in rows)),
@@ -62,9 +65,11 @@ def main() -> None:
     ap.add_argument("--temperature", type=float, default=0.0)
     ap.add_argument("--outdir", default="results")
     ap.add_argument("--protocol", default="json", choices=list(PROTOCOLS))
+    ap.add_argument("--transport", default="openai", choices=["openai", "anthropic"],
+                    help="anthropic = native Messages API (pip install anthropic); A/B against the compat layer")
     args = ap.parse_args()
 
-    client = make_client()
+    client = make_client(transport=args.transport)
     seeds = list(SPLITS[args.split])
     if args.n:
         seeds = seeds[: args.n]

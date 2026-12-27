@@ -603,3 +603,37 @@ def test_run_episode_cap_covers_longest_heldout_plan():
     cap = inspect.signature(run_episode).parameters["max_model_calls"].default
     longest = max(len(make_scenario(s)[1].plan) for s in range(100000, 100600))
     assert cap >= longest + 2, (cap, longest)
+
+
+def test_xml_like_tags_are_rejected_consistently():
+    sess = EpisodeSession(11)
+    for bad in ['<invoke name="get_policy"><parameter name="topic">lumper</parameter></invoke>',
+                '<invoice_check>{"tool": "lookup_load", "args": {"load_id": "LD-011000"}}</invoice_check>',
+                '</function_calls>\n{"tool": "get_policy", "args": {"topic": "lumper"}}']:
+        s2 = EpisodeSession(11)
+        s2.step_json(bad)
+        assert s2.last_parse_error, bad
+    # a '<' in prose or inside a JSON string is not a tag
+    obs, done = sess.step_json('{"tool": "lookup_load", "args": {"load_id": "%s"}} since $90 < limit' % sess.scenario.load_id)
+    assert not sess.last_parse_error
+
+
+def test_run_episode_records_turns_and_anomalies():
+    client = _FakeJsonClient(malformed_first=True)
+    res = run_episode(client, "fake", 7)
+    assert len(res.turns) == res.n_model_calls and res.turns[0]["parse_error"] is True
+    assert all("finish_reason" in t and "completion_tokens" in t for t in res.turns)
+    assert len(res.anomalies) == 1 and res.anomalies[0]["turn"] == 1 and "raw" in res.anomalies[0]
+
+
+def test_all_turns_pure_json_filter():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from scripts.gen_teacher_traces import all_turns_pure_json
+    ok = [{"role": "user", "content": "x"}, {"role": "assistant", "content": '{"tool": "a", "args": {}}'},
+          {"role": "user", "content": "o"}, {"role": "assistant", "content": '```json\n{"final": "done"}\n```'}]
+    assert all_turns_pure_json(ok)
+    for bad in ['_placeholder {"tool": "a", "args": {}}', '{"tool": "a", "args": {}} thanks', '{"tool": "resolve_acc',
+                '', 'Done. {"final": "Done."}']:
+        assert not all_turns_pure_json(ok[:1] + [{"role": "assistant", "content": bad}]), bad

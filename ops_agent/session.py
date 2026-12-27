@@ -7,6 +7,7 @@ environment semantics live in exactly one place.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 from .backend import ToolError, World
@@ -69,6 +70,7 @@ class EpisodeSession:
                                            '{"tool": "<name>", "args": {...}} or {"final": "<message>"}. '
                                            "XML/<invoke> tool calls and prose-only replies are not accepted."})
     MAX_CONSECUTIVE_PARSE_ERRORS = 2
+    XML_TAG = re.compile(r"</?[A-Za-z_][\w.-]*(?:\s[^<>]*)?>")   # <invoke ...>, </function_calls>, <invoice_check>
 
     @classmethod
     def extract_action(cls, reply: str) -> dict | None:
@@ -111,7 +113,7 @@ class EpisodeSession:
         """
         self.n_replies += 1
         self.last_parse_error = False
-        action = None if "<invoke" in (reply or "") else self.extract_action(reply)
+        action = None if self.XML_TAG.search(reply or "") else self.extract_action(reply)
         if action is None or ("final" not in action and "tool" not in action):
             self.last_parse_error = True
             self.consecutive_parse_errors += 1

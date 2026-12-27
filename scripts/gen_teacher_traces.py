@@ -28,6 +28,27 @@ from ops_agent.tools import openai_tools  # noqa: E402
 from scripts.common import SPLITS, make_client, run_parallel  # noqa: E402
 
 
+def all_turns_pure_json(messages: list[dict]) -> bool:
+    """Every assistant turn is exactly one JSON action (optionally ```json-fenced): no prose,
+    no degenerate prefix, nothing after the object. SFT targets must be byte-clean."""
+    for m in messages:
+        if m["role"] != "assistant":
+            continue
+        text = m["content"].strip()
+        if text.startswith("```"):
+            body = text.strip("`")
+            if body.lower().startswith("json"):
+                body = body[4:]
+            text = body.strip()
+        try:
+            obj = json.loads(text)
+        except json.JSONDecodeError:
+            return False
+        if not isinstance(obj, dict) or not ("tool" in obj or "final" in obj):
+            return False
+    return True
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
@@ -40,17 +61,22 @@ def main() -> None:
     ap.add_argument("--keep-partial", type=float, default=None,
                     help="also keep episodes with reward >= this (default: only 1.0)")
     ap.add_argument("--protocol", default="json", choices=list(PROTOCOLS))
+    ap.add_argument("--family", default=None, help="only this family (top-up runs)")
+    ap.add_argument("--transport", default="openai", choices=["openai", "anthropic"])
+    ap.add_argument("--allow-dirty", action="store_true",
+                    help="keep traces with parse-error turns or non-JSON assistant turns (default: reject)")
     args = ap.parse_args()
 
-    client = make_client()
+    client = make_client(transport=args.transport)
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     seeds = range(args.start, args.start + args.n)
     kept = Counter()
     seen = Counter()
     threshold = 1.0 if args.keep_partial is None else args.keep_partial
     with open(args.out, "w") as fo, open(args.rejects, "w") as fr:
-        for res in run_parallel(lambda s: run_episode(client, args.model, s, temperature=args.temperature,
-                                                      protocol=args.protocol), seeds, args.workers):
+        for res in run_parallel(lambda s: run_episode(client, args.model, s, family=args.family,
+                                                      temperature=args.temperature, protocol=args.protocol),
+                                seeds, args.workers):
             seen[res.family] += 1
             rec = {"messages": res.messages, "protocol": args.protocol,
                    "meta": {"seed": res.seed, "family": res.family, "reward": res.reward,
@@ -58,7 +84,9 @@ def main() -> None:
                             "n_parse_errors": res.n_parse_errors, "ended_by": res.ended_by, "model": args.model}}
             if args.protocol == "native":
                 rec["tools"] = openai_tools()
-            if res.error is None and res.reward >= threshold and res.ended_by == "final":
+            clean = args.allow_dirty or (res.n_parse_errors == 0 and all_turns_pure_json(res.messages))
+            rec["meta"]["clean"] = clean
+            if res.error is None and res.reward >= threshold and res.ended_by == "final" and clean:
                 kept[res.family] += 1
                 fo.write(json.dumps(rec) + "\n")
             else:

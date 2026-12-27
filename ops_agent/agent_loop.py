@@ -43,6 +43,8 @@ class EpisodeResult:
     final_message: str | None = None
     error: str | None = None
     ended_by: str | None = None
+    turns: list[dict] = field(default_factory=list)   # per model call: finish_reason, tokens, chars, parse_error
+    anomalies: list[dict] = field(default_factory=list)  # raw responses for empty/short/unparseable replies
 
     def to_dict(self) -> dict:
         return self.__dict__
@@ -62,21 +64,50 @@ def _sampling(model: str, temperature) -> dict:
     return {"temperature": temperature}
 
 
-def _run_json(client, model, sess: EpisodeSession, messages, max_model_calls, temperature, max_tokens,
-              extra_body, counts) -> tuple[int, int]:
-    n_calls = n_parse = 0
-    while n_calls < max_model_calls and not sess.finished:
+def _complete(client, model, messages, temperature, max_tokens, extra_body) -> tuple[str, str | None, dict, dict]:
+    """One model call over either transport. Returns (content, finish_reason, usage, raw).
+
+    OpenAI-compatible clients (OpenAI SDK; vLLM, Anthropic's compat layer) use
+    chat.completions; an `anthropic.Anthropic` client uses the native Messages API with the
+    same message list (system message lifted to `system`). The native path exists to tell
+    a model's formatting failures apart from a compat layer dropping output.
+    """
+    if hasattr(client, "chat"):
         resp = client.chat.completions.create(
             model=model, messages=messages, **_sampling(model, temperature), max_tokens=max_tokens,
             extra_body=extra_body or {},
         )
+        choice = resp.choices[0]
+        usage = getattr(resp, "usage", None)
+        u = {"p": getattr(usage, "prompt_tokens", 0) or 0, "c": getattr(usage, "completion_tokens", 0) or 0}
+        raw = resp.model_dump() if hasattr(resp, "model_dump") else {"repr": repr(resp)}
+        return choice.message.content or "", getattr(choice, "finish_reason", None), u, raw
+    system = "".join(m["content"] for m in messages if m["role"] == "system")
+    convo = [{"role": m["role"], "content": m["content"]} for m in messages if m["role"] != "system"]
+    kw = {} if temperature is None else {"temperature": temperature}
+    resp = client.messages.create(model=model, system=system, messages=convo, max_tokens=max_tokens, **kw)
+    content = "".join(getattr(b, "text", "") for b in resp.content if getattr(b, "type", "") == "text")
+    u = {"p": resp.usage.input_tokens, "c": resp.usage.output_tokens}
+    raw = resp.model_dump() if hasattr(resp, "model_dump") else {"repr": repr(resp)}
+    return content, resp.stop_reason, u, raw
+
+
+def _run_json(client, model, sess: EpisodeSession, messages, max_model_calls, temperature, max_tokens,
+              extra_body, counts, turns: list, anomalies: list) -> tuple[int, int]:
+    n_calls = n_parse = 0
+    while n_calls < max_model_calls and not sess.finished:
+        content, finish_reason, u, raw = _complete(client, model, messages, temperature, max_tokens, extra_body)
         n_calls += 1
-        _usage(resp, counts)
-        content = resp.choices[0].message.content or ""
+        counts["p"] += u["p"]
+        counts["c"] += u["c"]
         messages.append({"role": "assistant", "content": content})
         obs, done = sess.step_json(content)
         if sess.last_parse_error:
             n_parse += 1
+        turns.append({"finish_reason": finish_reason, "completion_tokens": u["c"], "chars": len(content),
+                      "parse_error": sess.last_parse_error})
+        if sess.last_parse_error or len(content.strip()) < 20:
+            anomalies.append({"turn": n_calls, "finish_reason": finish_reason, "raw": raw})
         if done:
             break
         messages.append({"role": "user", "content": obs})
@@ -129,10 +160,15 @@ def run_episode(client: Any, model: str, seed: int, family: str | None = None, m
     counts = {"p": 0, "c": 0}
     n_calls = n_parse = 0
     error = None
+    turns: list[dict] = []
+    anomalies: list[dict] = []
     try:
-        runner = _run_json if protocol == "json" else _run_native
-        n_calls, n_parse = runner(client, model, sess, messages, max_model_calls, temperature, max_tokens,
-                                  extra_body, counts)
+        if protocol == "json":
+            n_calls, n_parse = _run_json(client, model, sess, messages, max_model_calls, temperature, max_tokens,
+                                         extra_body, counts, turns, anomalies)
+        else:
+            n_calls, n_parse = _run_native(client, model, sess, messages, max_model_calls, temperature, max_tokens,
+                                           extra_body, counts)
         if not sess.finished:
             sess.finish("", ended_by="model_cap")  # ran out of model calls
     except Exception as e:  # noqa: BLE001 - score the episode, don't kill the batch
@@ -144,5 +180,5 @@ def run_episode(client: Any, model: str, seed: int, family: str | None = None, m
         violations=rb.violations, n_tool_calls=rb.n_tool_calls, n_model_calls=n_calls, n_parse_errors=n_parse,
         latency_s=round(time.perf_counter() - t0, 3), prompt_tokens=counts["p"], completion_tokens=counts["c"],
         protocol=protocol, messages=messages if keep_messages else [], final_message=sess.final_message, error=error,
-        ended_by=sess.ended_by,
+        ended_by=sess.ended_by, turns=turns, anomalies=anomalies if keep_messages else [],
     )

@@ -184,6 +184,17 @@ harness ended those episodes and 89 failed — 86 % of its failures — which ma
 (0.485) look weaker than Haiku (0.82). Those numbers are not a capability baseline and were
 discarded.
 
+Diagnostics: every result records per-call `turns` (finish_reason, completion tokens,
+visible characters, parse error) and `anomalies` (the raw API response for any empty, short
+or unparseable reply), and the summary adds a `finish_reasons` histogram and
+`empty_or_short_replies`. `--transport anthropic` (eval.py, gen_teacher_traces.py) calls the
+native Messages API instead of the OpenAI-compatible layer; `scripts/run_transport_ab.sh`
+runs the smoke split both ways so a transport that drops output cannot be mistaken for a
+model that cannot format. Teacher traces are kept only when clean — reward 1.0, ended by
+`{"final": ...}`, zero parse errors, and every assistant turn exactly one JSON object —
+because an SFT target with an error turn inside it teaches the error (`--allow-dirty`
+turns that off; `scripts/filter_sft.py` re-filters an existing file and reports the yield).
+
 `agent_loop.py` keeps a `--protocol native` mode (OpenAI function calling) only for
 comparing against API models that are strongest with native tools; it is not used for
 training. `configs/serve_vllm.sh` still enables vLLM's tool-call parser so the checkpoint

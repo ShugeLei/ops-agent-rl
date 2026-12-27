@@ -51,7 +51,15 @@ def resolve_endpoint(base_url: str | None = None, api_key: str | None = None) ->
     return "http://localhost:8000/v1", api_key or os.environ.get("OPENAI_API_KEY", "EMPTY")
 
 
-def make_client(base_url: str | None = None, api_key: str | None = None):
+def make_client(base_url: str | None = None, api_key: str | None = None, transport: str = "openai"):
+    """transport="openai": any OpenAI-compatible endpoint (vLLM, Anthropic compat layer).
+    transport="anthropic": the native Anthropic Messages API (needs `pip install anthropic`
+    and ANTHROPIC_API_KEY); used to A/B the compat layer when replies come back empty."""
+    load_dotenv()
+    if transport == "anthropic":
+        from anthropic import Anthropic
+
+        return Anthropic(api_key=api_key or os.environ["ANTHROPIC_API_KEY"])
     from openai import OpenAI
 
     url, key = resolve_endpoint(base_url, api_key)
