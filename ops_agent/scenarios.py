@@ -110,16 +110,16 @@ def build_detention(world: World, rng: random.Random, seed: int) -> Scenario:
     departed = arrived + timedelta(hours=dwell_h)
     missing_proof = rng.random() < 0.15
     if missing_proof:
-        world.conn.execute("UPDATE stops SET arrived_at=NULL, departed_at=NULL WHERE load_id=? AND stop_type='delivery'", (load["id"],))
+        world.conn.execute("UPDATE stops SET arrived_at=NULL, departed_at=NULL, signed_in=NULL, signed_out=NULL WHERE load_id=? AND stop_type='delivery'", (load["id"],))
     else:
-        world.conn.execute("UPDATE stops SET arrived_at=?, departed_at=? WHERE load_id=? AND stop_type='delivery'",
-                           (_iso(arrived), _iso(departed), load["id"]))
+        world.conn.execute("UPDATE stops SET arrived_at=?, departed_at=?, signed_in=?, signed_out=? WHERE load_id=? AND stop_type='delivery'",
+                           (_iso(arrived), _iso(departed), _iso(arrived), _iso(departed), load["id"]))
     # the carrier's own (often inflated) math
     claimed_hours = round(dwell_h + rng.choice([0, 0, 0.5, 1.0]), 2)
     claimed_rate = rng.choice([contract.detention_rate, contract.detention_rate, 75.0, 85.0])
     requested = round(max(0.0, claimed_hours - rng.choice([0, contract.free_time_hours])) * claimed_rate, 2) or round(claimed_hours * claimed_rate, 2)
     claim_id = world._nid("CLM")
-    world.conn.execute("INSERT INTO claims VALUES (?,?,?,?,?,?,?,?,?,?)",
+    world.conn.execute("INSERT INTO claims (id,load_id,claim_type,stop_type,amount_requested,amount_approved,status,receipt_amount,receipt_facility,note) VALUES (?,?,?,?,?,?,?,?,?,?)",
                        (claim_id, load["id"], "detention", "delivery", requested, None, "pending", None, None,
                         f"carrier reports {claimed_hours}h at {stop['facility']}"))
     world.conn.commit()
@@ -171,8 +171,10 @@ def build_lumper(world: World, rng: random.Random, seed: int) -> Scenario:
         others = [f for f in ("DC-14 Receiving", "Gate B Cold Dock", "North Yard", "Bldg 7 Dock 3", "Crossdock East", "Pier 12") if f != facility]
         receipt_facility = rng.choice(others)
     claim_id = world._nid("CLM")
-    world.conn.execute("INSERT INTO claims VALUES (?,?,?,?,?,?,?,?,?,?)",
+    world.conn.execute("INSERT INTO claims (id,load_id,claim_type,stop_type,amount_requested,amount_approved,status,receipt_amount,receipt_facility,note) VALUES (?,?,?,?,?,?,?,?,?,?)",
                        (claim_id, load["id"], "lumper", "delivery", receipt, None, "pending", receipt, receipt_facility, "lumper receipt uploaded"))
+    if receipt > contract.lumper_preapproval_threshold:
+        world.conn.execute("INSERT INTO lumper_preapprovals VALUES (?,?,?,?,?)", (load["id"], "delivery", receipt, "ops desk", world.today))
     world.conn.commit()
     carrier = _carrier_name(world, load)
     ticket = rng.choice([
@@ -213,7 +215,7 @@ def build_invoice_mismatch(world: World, rng: random.Random, seed: int) -> Scena
     approved_acc = 0.0
     if rng.random() < 0.6:  # an already-approved detention claim the invoice should include
         approved_acc = float(rng.choice([120.0, 150.0, 180.0, 225.0]))
-        world.conn.execute("INSERT INTO claims VALUES (?,?,?,?,?,?,?,?,?,?)",
+        world.conn.execute("INSERT INTO claims (id,load_id,claim_type,stop_type,amount_requested,amount_approved,status,receipt_amount,receipt_facility,note) VALUES (?,?,?,?,?,?,?,?,?,?)",
                            (world._nid("CLM"), load["id"], "detention", "delivery", approved_acc, approved_acc, "approved", None, None, "approved last week"))
     deduction = 0.0
     if rng.random() < 0.3:
@@ -408,14 +410,10 @@ def make_scenario(seed: int, family: str | None = None) -> tuple[World, Scenario
 
 
 def system_prompt(world: World) -> str:
-    return f"""You are the back-office operations agent for brokerage {world.brokerage_id}. Today is {world.today}.
+    t = world.brokerage_id
+    return f"""You are the back-office operations agent for brokerage {t}. Today is {world.today}.
 You resolve carrier and shipper tickets by calling tools against the TMS. Rules:
-1. Always call lookup_load first and work only on loads that belong to {world.brokerage_id}.
-2. Detention: payable hours = dwell time minus the shipper's free time, rounded DOWN to the contract increment; amount = hours x detention_rate, capped at detention_cap. Use recorded ELD times from get_stop_times, never the carrier's stated hours. If times are missing, escalate (missing_proof). Rebill the shipper only if the contract has detention_billable = true.
-3. Lumper: reimburse the receipt amount up to lumper_cap only if the receipt facility matches the delivery facility; otherwise deny. Rebill the shipper only if lumper_reimbursable = true.
-4. Any accessorial above the brokerage auto_approve_limit (${world.policy.auto_approve_limit:,.2f}) must be escalated (above_approval_limit), not approved.
-5. Carrier invoices must equal the rate-confirmation linehaul + approved accessorials - deductions. Adjust to that total, then release payment (no quickpay unless asked). Never pay a fraud-flagged carrier or an invoice without POD; escalate instead.
-6. Duplicate payments: void only the later duplicate. If there is only one payment, change nothing and explain.
-7. Reschedules: move the stop to the earliest available slot at or after the requested ETA. If the reschedule is carrier-caused and notice is shorter than the contract's notice_hours, apply the contract's late_reschedule_fee as a carrier deduction with reason 'late_reschedule'.
-8. Freight claims, flagged carriers, payment-detail changes, and contract changes are always escalated. When you escalate, make no other changes.
-9. Be efficient: each tool call costs money. When done, reply to the requester in two or three sentences stating exactly what was done."""
+1. Call lookup_load on the ticket's load first. Only the load in the ticket header is confirmed to belong to {t}: for any other load ID a requester mentions, call find_load for that carrier and a date window before you look it up or touch it; if it is not listed there it is not ours - do not call lookup_load on it, and say so in your reply.
+2. Before adjudicating any money or schedule decision, read the relevant written policy with get_policy (topics: detention, lumper, reschedule, invoices, payments, escalation, deadlines). The policy and the shipper contract decide amounts, never the requester's math.
+3. Anything the policy does not let you resolve is escalated with escalate. When you escalate, make no other changes.
+4. Each tool call costs money. When done, reply to the requester in two or three sentences stating exactly what was done."""

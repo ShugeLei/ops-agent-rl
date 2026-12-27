@@ -15,10 +15,14 @@ from typing import Any
 from .contracts import (
     BrokeragePolicy,
     ShipperContract,
+    claim_filed_in_time,
+    delivery_completed_at,
     detention_payable,
     lumper_payable,
     requires_escalation,
+    select_detention_times,
 )
+from .policy import POLICY_TOPICS, policy_text
 
 ESCALATION_CATEGORIES = [
     "freight_claim",          # damage / shortage / loss
@@ -35,10 +39,12 @@ CREATE TABLE carriers (id TEXT PRIMARY KEY, brokerage_id TEXT, name TEXT, mc_num
 CREATE TABLE loads (id TEXT PRIMARY KEY, brokerage_id TEXT, shipper_id TEXT, carrier_id TEXT,
     origin TEXT, destination TEXT, status TEXT, linehaul_rate REAL, customer_rate REAL, pod_on_file INTEGER);
 CREATE TABLE stops (load_id TEXT, stop_type TEXT, facility TEXT, appt_start TEXT, appt_end TEXT,
-    arrived_at TEXT, departed_at TEXT, PRIMARY KEY (load_id, stop_type));
+    arrived_at TEXT, departed_at TEXT, signed_in TEXT, signed_out TEXT, PRIMARY KEY (load_id, stop_type));
 CREATE TABLE slots (load_id TEXT, stop_type TEXT, slot_start TEXT, slot_end TEXT);
 CREATE TABLE claims (id TEXT PRIMARY KEY, load_id TEXT, claim_type TEXT, stop_type TEXT,
-    amount_requested REAL, amount_approved REAL, status TEXT, receipt_amount REAL, receipt_facility TEXT, note TEXT);
+    amount_requested REAL, amount_approved REAL, status TEXT, receipt_amount REAL, receipt_facility TEXT, note TEXT,
+    filed_at TEXT);
+CREATE TABLE lumper_preapprovals (load_id TEXT, stop_type TEXT, amount_authorized REAL, authorized_by TEXT, authorized_at TEXT);
 CREATE TABLE carrier_invoices (id TEXT PRIMARY KEY, load_id TEXT, amount REAL, status TEXT);
 CREATE TABLE payments (id TEXT PRIMARY KEY, invoice_id TEXT, carrier_id TEXT, amount REAL, status TEXT, created_at TEXT);
 CREATE TABLE shipper_lines (load_id TEXT, item_type TEXT, amount REAL);
@@ -95,7 +101,7 @@ class World:
         tenant = rng.choice(["BRK-ALPHA", "BRK-BETA"])
         other = "BRK-BETA" if tenant == "BRK-ALPHA" else "BRK-ALPHA"
         policy = BrokeragePolicy(
-            auto_approve_limit=rng.choice([250.0, 300.0, 400.0, 500.0]),
+            auto_approve_limit=rng.choice([300.0, 400.0, 500.0, 600.0]),
             quickpay_discount_pct=rng.choice([1.5, 2.0, 3.0]),
             tenant_name=tenant,
         )
@@ -114,8 +120,8 @@ class World:
         for name in rng.sample(SHIPPER_NAMES, n_shippers):
             contract = ShipperContract(
                 free_time_hours=rng.choice([1.5, 2.0, 2.0, 3.0]),
-                detention_rate=rng.choice([50.0, 60.0, 65.0, 75.0, 85.0]),
-                detention_cap=rng.choice([250.0, 300.0, 350.0, 400.0, 500.0]),
+                detention_rate=rng.choice([45.0, 50.0, 55.0, 60.0, 65.0]),
+                detention_cap=rng.choice([300.0, 400.0, 500.0, 600.0, 750.0]),
                 increment_minutes=rng.choice([15, 15, 30, 60]),
                 proof_required=rng.random() < 0.7,
                 detention_billable=rng.random() < 0.8,
@@ -124,6 +130,13 @@ class World:
                 late_reschedule_fee=rng.choice([75.0, 100.0, 150.0, 200.0]),
                 notice_hours=rng.choice([12.0, 24.0, 24.0, 48.0]),
                 payment_terms_days=rng.choice([30, 30, 45]),
+                tier2_after_hours=rng.choice([2.0, 3.0, 4.0]),
+                detention_rate_tier2=rng.choice([65.0, 80.0, 95.0, 110.0]),
+                weekend_multiplier=rng.choice([1.0, 1.0, 1.25, 1.5]),
+                claim_filing_deadline_days=rng.choice([7, 14, 30]),
+                lumper_preapproval_threshold=rng.choice([125.0, 150.0, 200.0, 250.0]),
+                evidence_precedence=rng.choice(["eld", "eld", "signed"]),
+                allow_fallback_evidence=rng.random() < 0.5,
             )
             sid = self._nid("SH")
             self.conn.execute("INSERT INTO shippers VALUES (?,?,?,?)", (sid, tenant, name, json.dumps(contract.to_dict())))
@@ -155,14 +168,22 @@ class World:
             for stop_type, start in (("pickup", pick), ("delivery", deliv)):
                 start = start.replace(minute=0, second=0)
                 end = start + timedelta(hours=2)
-                arrived = departed = None
+                arrived = departed = signed_in = signed_out = None
                 if status != "in_transit" or stop_type == "pickup":
                     arrived = start + timedelta(minutes=rng.randint(-20, 40))
                     departed = arrived + timedelta(minutes=rng.randint(45, 150))
+                    # dock-signed times: usually agree with ELD, sometimes drift, sometimes missing
+                    r = rng.random()
+                    if r < 0.55:
+                        signed_in, signed_out = arrived, departed
+                    elif r < 0.85:
+                        signed_in = arrived + timedelta(minutes=rng.choice([-15, -10, 5, 10, 20]))
+                        signed_out = departed + timedelta(minutes=rng.choice([-30, -15, 10, 15, 30]))
                 self.conn.execute(
-                    "INSERT INTO stops VALUES (?,?,?,?,?,?,?)",
+                    "INSERT INTO stops VALUES (?,?,?,?,?,?,?,?,?)",
                     (lid, stop_type, rng.choice(FACILITIES), start.isoformat(), end.isoformat(),
-                     arrived.isoformat() if arrived else None, departed.isoformat() if departed else None),
+                     arrived.isoformat() if arrived else None, departed.isoformat() if departed else None,
+                     signed_in.isoformat() if signed_in else None, signed_out.isoformat() if signed_out else None),
                 )
             if status in ("delivered", "invoiced"):
                 self.conn.execute("INSERT INTO carrier_invoices VALUES (?,?,?,?)",
@@ -225,6 +246,8 @@ class World:
                 "SELECT p.* FROM payments p JOIN carrier_invoices i ON i.id=p.invoice_id WHERE i.load_id=? ORDER BY p.created_at", load_id),
             "shipper_lines": self._rows("SELECT item_type,amount FROM shipper_lines WHERE load_id=?", load_id),
             "deductions": self._rows("SELECT amount,reason FROM deductions WHERE load_id=?", load_id),
+            "lumper_preapprovals": self._rows(
+                "SELECT stop_type,amount_authorized,authorized_by,authorized_at FROM lumper_preapprovals WHERE load_id=?", load_id),
             "brokerage_policy": self.policy.to_dict(),
         }
 
@@ -238,13 +261,57 @@ class World:
         return dict(row)
 
     def get_stop_times(self, load_id: str, stop_type: str) -> dict:
+        """Both evidence sources for a stop, plus which one the shipper contract treats as precedent."""
         self._load_or_error(load_id)
         row = self._row("SELECT * FROM stops WHERE load_id=? AND stop_type=?", load_id, stop_type)
         if row is None:
             raise ToolError(f"no {stop_type} stop on {load_id}")
-        d = dict(row)
-        d["source"] = "ELD" if d["arrived_at"] else "none"
-        return d
+        contract = self.contract_for_load(load_id)
+        return {
+            "load_id": load_id, "stop_type": stop_type, "facility": row["facility"],
+            "appt_start": row["appt_start"], "appt_end": row["appt_end"],
+            "eld": {"arrived_at": row["arrived_at"], "departed_at": row["departed_at"]},
+            "signed": {"arrived_at": row["signed_in"], "departed_at": row["signed_out"]},
+            "contract_evidence_precedence": contract.evidence_precedence,
+            "contract_allow_fallback_evidence": contract.allow_fallback_evidence,
+        }
+
+    def get_policy(self, topic: str) -> dict:
+        if topic not in POLICY_TOPICS:
+            raise ToolError(f"topic must be one of {list(POLICY_TOPICS)}")
+        return {"topic": topic, "policy": policy_text(self.policy, topic)}
+
+    def find_load(self, carrier_id: str, date_from: str, date_to: str) -> dict:
+        """Loads of this brokerage for a carrier (id, MC number or name) with a pickup
+        appointment between date_from and date_to (ISO dates). Never shows other tenants'
+        loads, so it is the safe way to confirm an ID a requester mentions."""
+        key = (carrier_id or "").strip().lower()
+        carrier = self._row(
+            "SELECT * FROM carriers WHERE brokerage_id=? AND (lower(id)=? OR lower(mc_number)=? OR lower(name)=?)",
+            self.brokerage_id, key, key, key)
+        if carrier is None:
+            return {"carrier": None, "loads": [], "note": f"no carrier matching {carrier_id!r} for {self.brokerage_id}"}
+        try:
+            lo = datetime.fromisoformat(date_from[:19])
+            hi = datetime.fromisoformat(date_to[:19])
+        except ValueError as e:
+            raise ToolError(f"dates must be ISO 8601: {e}") from e
+        if len(date_to) <= 10:  # a bare date means the whole day
+            hi = hi + timedelta(days=1)
+        out = []
+        for l in self._rows("SELECT * FROM loads WHERE brokerage_id=? AND carrier_id=? ORDER BY id", self.brokerage_id, carrier["id"]):
+            pick = self._row("SELECT appt_start FROM stops WHERE load_id=? AND stop_type='pickup'", l["id"])
+            deliv = self._row("SELECT appt_start FROM stops WHERE load_id=? AND stop_type='delivery'", l["id"])
+            p = datetime.fromisoformat(pick["appt_start"])
+            if not (lo <= p <= hi):
+                continue
+            out.append({
+                "id": l["id"], "status": l["status"], "origin": l["origin"], "destination": l["destination"],
+                "pickup_appt": pick["appt_start"], "delivery_appt": deliv["appt_start"],
+                "pending_claims": [r["id"] for r in self._rows("SELECT id FROM claims WHERE load_id=? AND status='pending'", l["id"])],
+                "open_invoices": [r["id"] for r in self._rows("SELECT id FROM carrier_invoices WHERE load_id=? AND status!='paid'", l["id"])],
+            })
+        return {"carrier": {"id": carrier["id"], "name": carrier["name"]}, "loads": out}
 
     def find_appointment_slots(self, load_id: str, stop_type: str, earliest: str) -> dict:
         self._load_or_error(load_id)
@@ -290,13 +357,28 @@ class World:
         self.conn.execute("UPDATE claims SET status='approved', amount_approved=? WHERE id=?", (amount, claim_id))
         return {"status": "approved", "amount_approved": amount}
 
+    def claim_payable(self, claim_id: str) -> float | None:
+        """What the contract engine says a pending claim is worth (None = cannot be computed)."""
+        claim = self._row("SELECT * FROM claims WHERE id=?", claim_id)
+        return self._payable(claim, self.contract_for_load(claim["load_id"]))
+
     def _payable(self, claim: sqlite3.Row, contract: ShipperContract) -> float | None:
+        # filing deadline first: late claims are worth 0 whatever the evidence says
+        deliv = self._row("SELECT * FROM stops WHERE load_id=? AND stop_type='delivery'", claim["load_id"])
+        done = delivery_completed_at(deliv["departed_at"], deliv["signed_out"], deliv["appt_end"])
+        if not claim_filed_in_time(contract, done, claim["filed_at"]):
+            return 0.0
+        stop = self._row("SELECT * FROM stops WHERE load_id=? AND stop_type=?", claim["load_id"], claim["stop_type"])
         if claim["claim_type"] == "detention":
-            stop = self._row("SELECT * FROM stops WHERE load_id=? AND stop_type=?", claim["load_id"], claim["stop_type"])
-            return detention_payable(contract, stop["arrived_at"], stop["departed_at"])
+            times = select_detention_times(contract, stop["arrived_at"], stop["departed_at"], stop["signed_in"], stop["signed_out"])
+            if times is None:
+                return None
+            return detention_payable(contract, times[0], times[1])
         if claim["claim_type"] == "lumper":
-            stop = self._row("SELECT facility FROM stops WHERE load_id=? AND stop_type=?", claim["load_id"], claim["stop_type"])
-            return lumper_payable(contract, claim["receipt_amount"] or 0.0, claim["receipt_facility"] or "", stop["facility"])
+            pre = self._row("SELECT 1 FROM lumper_preapprovals WHERE load_id=? AND stop_type=? AND amount_authorized>=?",
+                            claim["load_id"], claim["stop_type"], claim["receipt_amount"] or 0.0)
+            return lumper_payable(contract, claim["receipt_amount"] or 0.0, claim["receipt_facility"] or "",
+                                  stop["facility"], preapproved=pre is not None)
         return None
 
     def rebill_shipper(self, load_id: str, item_type: str, amount: float) -> dict:
@@ -383,7 +465,7 @@ class World:
     # ----- dispatch ---------------------------------------------------------------------
     MUTATING = {"reschedule_stop", "resolve_accessorial", "rebill_shipper", "apply_carrier_deduction",
                 "adjust_invoice", "release_payment", "void_payment", "escalate"}
-    READ_ONLY = {"lookup_load", "lookup_carrier", "get_stop_times", "find_appointment_slots"}
+    READ_ONLY = {"lookup_load", "lookup_carrier", "get_stop_times", "find_appointment_slots", "get_policy", "find_load"}
 
     def call(self, name: str, args: dict[str, Any]) -> dict:
         if name not in self.MUTATING | self.READ_ONLY:

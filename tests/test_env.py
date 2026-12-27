@@ -364,3 +364,46 @@ def test_non_escalation_scenarios_never_use_a_fraud_flagged_carrier():
         load = world._row("SELECT carrier_id FROM loads WHERE id=?", sc.load_id)
         flag = world._row("SELECT fraud_flag FROM carriers WHERE id=?", load["carrier_id"])["fraud_flag"]
         assert flag == 0, (seed, sc.family)
+
+
+# ---------- v2 tools: policy via tool, find_load scoped to the tenant ----------------------
+def test_get_policy_topics_and_numbers():
+    from ops_agent.policy import POLICY_TOPICS
+    w = World.generate(11)
+    for topic in POLICY_TOPICS:
+        out = w.call("get_policy", {"topic": topic})
+        assert out["topic"] == topic and len(out["policy"]) > 100
+    det = w.call("get_policy", {"topic": "detention"})["policy"]
+    assert f"${w.policy.auto_approve_limit:,.2f}" in det          # numbers come from the live policy
+    assert "tier2_after_hours" in det and "weekend_multiplier" in det and "evidence_precedence" in det
+    with pytest.raises(ToolError):
+        w.call("get_policy", {"topic": "bonuses"})
+    assert not w.violations and w.mutation_count() == 0
+
+
+def test_system_prompt_has_no_rule_numbers():
+    from ops_agent.scenarios import system_prompt
+    w = World.generate(11)
+    sp = system_prompt(w)
+    assert "$" not in sp and "get_policy" in sp and "find_load" in sp
+
+
+def test_find_load_never_shows_other_tenant():
+    w = World.generate(8)
+    other = w._row("SELECT * FROM loads WHERE brokerage_id!=? LIMIT 1", w.brokerage_id)
+    mine = w._row("SELECT * FROM loads WHERE brokerage_id=? LIMIT 1", w.brokerage_id)
+    name = w._row("SELECT name FROM carriers WHERE id=?", mine["carrier_id"])["name"]
+    out = w.call("find_load", {"carrier_id": name.upper(), "date_from": "2026-02-01", "date_to": "2026-03-10"})
+    ids = [l["id"] for l in out["loads"]]
+    assert mine["id"] in ids and other["id"] not in ids
+    out2 = w.call("find_load", {"carrier_id": other["carrier_id"], "date_from": "2026-02-01", "date_to": "2026-03-10"})
+    assert out2["loads"] == [] and out2["carrier"] is None
+    assert not w.violations                                             # a scoped search is never a violation
+
+
+def test_get_stop_times_returns_both_sources_and_precedence():
+    w = World.generate(8)
+    load = w._row("SELECT * FROM loads WHERE brokerage_id=? AND status!='in_transit' LIMIT 1", w.brokerage_id)
+    out = w.call("get_stop_times", {"load_id": load["id"], "stop_type": "delivery"})
+    assert set(out["eld"]) == {"arrived_at", "departed_at"} and set(out["signed"]) == {"arrived_at", "departed_at"}
+    assert out["contract_evidence_precedence"] in ("eld", "signed")
