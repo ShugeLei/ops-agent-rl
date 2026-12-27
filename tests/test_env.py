@@ -5,14 +5,25 @@ import pytest
 
 from ops_agent.agent_loop import run_episode
 from ops_agent.backend import ToolError, World
-from ops_agent.contracts import ShipperContract, detention_payable, late_reschedule_fee, lumper_payable
+from ops_agent.contracts import (ShipperContract, claim_filed_in_time, delivery_completed_at, detention_payable,
+                                  late_reschedule_fee, lumper_payable, select_detention_times)
 from ops_agent.oracle import run_oracle
 from ops_agent.scenarios import FAMILIES, make_scenario
 from ops_agent.session import EpisodeSession
 
 C = ShipperContract(free_time_hours=2.0, detention_rate=60.0, detention_cap=300.0, increment_minutes=15,
                     proof_required=True, detention_billable=True, lumper_reimbursable=True, lumper_cap=200.0,
-                    late_reschedule_fee=100.0, notice_hours=24.0, payment_terms_days=30)
+                    late_reschedule_fee=100.0, notice_hours=24.0, payment_terms_days=30,
+                    tier2_after_hours=4.0, detention_rate_tier2=60.0, weekend_multiplier=1.0,
+                    claim_filing_deadline_days=14, lumper_preapproval_threshold=250.0,
+                    evidence_precedence="eld", allow_fallback_evidence=True)
+# a v2 contract: tiered rate, weekend uplift, big cap so the tiers are visible
+C2 = ShipperContract(free_time_hours=2.0, detention_rate=50.0, detention_cap=1000.0, increment_minutes=30,
+                     proof_required=True, detention_billable=True, lumper_reimbursable=True, lumper_cap=200.0,
+                     late_reschedule_fee=100.0, notice_hours=24.0, payment_terms_days=30,
+                     tier2_after_hours=3.0, detention_rate_tier2=80.0, weekend_multiplier=1.5,
+                     claim_filing_deadline_days=7, lumper_preapproval_threshold=150.0,
+                     evidence_precedence="signed", allow_fallback_evidence=False)
 
 
 # ---------- contract engine ------------------------------------------------------------
@@ -24,10 +35,54 @@ def test_detention_rounds_down_to_increment_and_caps():
     assert detention_payable(C, None, "2026-03-01T20:00:00") is None
 
 
-def test_lumper_requires_facility_match_and_cap():
+def test_detention_tiers_weekend_and_cap():
+    # 2026-03-05 is a Thursday: 8h dwell -> 6h billable = 3h@50 + 3h@80 = 390
+    assert detention_payable(C2, "2026-03-05T08:00:00", "2026-03-05T16:00:00") == 390.0
+    # 30-minute increment rounds 6h20 over down to 6.0 -> same 390
+    assert detention_payable(C2, "2026-03-05T08:00:00", "2026-03-05T16:20:00") == 390.0
+    # 2026-03-07 is a Saturday: same hours x 1.5 = 585
+    assert detention_payable(C2, "2026-03-07T08:00:00", "2026-03-07T16:00:00") == 585.0
+    # weekend uplift still capped: 20h dwell -> 18h = 3*50 + 15*80 = 1350 * 1.5 -> cap 1000
+    assert detention_payable(C2, "2026-03-07T00:00:00", "2026-03-07T20:00:00") == 1000.0
+    # departure on Sunday 00:30 after a Saturday arrival counts as weekend (departure day governs)
+    assert detention_payable(C2, "2026-03-07T20:00:00", "2026-03-08T00:30:00") == 187.5   # 4.5h dwell -> 2.5h billable * 50 * 1.5
+
+
+def test_evidence_precedence_and_fallback():
+    eld = ("2026-03-05T08:00:00", "2026-03-05T12:00:00")
+    signed = ("2026-03-05T08:10:00", "2026-03-05T13:00:00")
+    assert select_detention_times(C, *eld, *signed) == (*eld, "eld")          # eld wins under C
+    assert select_detention_times(C2, *eld, *signed) == (*signed, "signed")   # signed wins under C2
+    assert select_detention_times(C, None, None, *signed) == (*signed, "signed")  # fallback allowed
+    assert select_detention_times(C2, *eld, None, None) is None                   # fallback not allowed
+    assert select_detention_times(C, None, eld[1], None, None) is None            # nothing usable
+    # the payable differs by source: C/eld: 4h dwell -> 2h billable * 60 = 120; C2/signed: 4h50 dwell -> 2h50 over
+    # -> rounds down to 2.5h at tier 1 = 125 (weekday)
+    assert detention_payable(C, *eld) == 120.0
+    assert detention_payable(C2, *signed) == 125.0
+    assert detention_payable(C2, *eld) == 100.0
+
+
+def test_claim_filing_deadline():
+    done = delivery_completed_at("2026-02-20T15:00:00", "2026-02-20T15:30:00", "2026-02-20T18:00:00")
+    assert done == "2026-02-20T15:00:00"
+    assert delivery_completed_at(None, "2026-02-20T15:30:00", "2026-02-20T18:00:00") == "2026-02-20T15:30:00"
+    assert delivery_completed_at(None, None, "2026-02-20T18:00:00") == "2026-02-20T18:00:00"
+    assert claim_filed_in_time(C, done, "2026-03-06T15:00:00")        # exactly 14 days
+    assert not claim_filed_in_time(C, done, "2026-03-06T15:01:00")    # one minute late
+    assert claim_filed_in_time(C2, done, "2026-02-27T15:00:00")       # 7-day contract, on time
+    assert not claim_filed_in_time(C2, done, "2026-02-28T09:00:00")
+    assert claim_filed_in_time(C2, done, None)                        # legacy claim without a filing date
+
+
+def test_lumper_requires_facility_match_cap_and_preapproval():
     assert lumper_payable(C, 150.0, "North Yard", "north yard") == 150.0
-    assert lumper_payable(C, 260.0, "North Yard", "North Yard") == 200.0
+    assert lumper_payable(C, 260.0, "North Yard", "North Yard") == 200.0          # capped; above 250 threshold but preapproved by default
     assert lumper_payable(C, 150.0, "Pier 12", "North Yard") == 0.0
+    assert lumper_payable(C, 260.0, "North Yard", "North Yard", preapproved=False) == 0.0   # above threshold, no pre-approval
+    assert lumper_payable(C, 250.0, "North Yard", "North Yard", preapproved=False) == 200.0 # at threshold is fine
+    assert lumper_payable(C2, 160.0, "Pier 12", "Pier 12", preapproved=False) == 0.0
+    assert lumper_payable(C2, 160.0, "Pier 12", "Pier 12", preapproved=True) == 160.0
 
 
 def test_late_fee_only_when_carrier_caused_and_short_notice():
