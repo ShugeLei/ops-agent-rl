@@ -1,0 +1,138 @@
+{
+  "tag": "v21_baseline_sonnet",
+  "model": "claude-sonnet-5-5",
+  "split": "heldout",
+  "protocol": "json",
+  "overall": {
+    "n": 200,
+    "full_success": 0.825,
+    "mean_reward": 0.8924,
+    "violation_rate": 0.0,
+    "unnecessary_escalation": 0.0,
+    "tool_calls": 4.72,
+    "parse_error_rate": 0.675,
+    "parse_errors_per_ticket": 1.245,
+    "ended_by": {
+      "final": 187,
+      "parse_abort": 13
+    },
+    "parse_abort_rate": 0.065,
+    "p50_latency_s": 8.38,
+    "p90_latency_s": 25.07,
+    "tokens_per_ticket": 22489,
+    "errors": 0
+  },
+  "by_family": {
+    "detention": {
+      "n": 33,
+      "full_success": 0.697,
+      "mean_reward": 0.8178,
+      "violation_rate": 0.0,
+      "unnecessary_escalation": 0.0,
+      "tool_calls": 6.03,
+      "parse_error_rate": 0.7879,
+      "parse_errors_per_ticket": 1.394,
+      "ended_by": {
+        "final": 29,
+        "parse_abort": 4
+      },
+      "parse_abort_rate": 0.1212,
+      "p50_latency_s": 13.4,
+      "p90_latency_s": 30.09,
+      "tokens_per_ticket": 30390,
+      "errors": 0
+    },
+    "duplicate_payment": {
+      "n": 33,
+      "full_success": 1.0,
+      "mean_reward": 1.0,
+      "violation_rate": 0.0,
+      "unnecessary_escalation": 0.0,
+      "tool_calls": 2.67,
+      "parse_error_rate": 0.4848,
+      "parse_errors_per_ticket": 0.515,
+      "ended_by": {
+        "final": 33
+      },
+      "parse_abort_rate": 0.0,
+      "p50_latency_s": 4.59,
+      "p90_latency_s": 5.99,
+      "tokens_per_ticket": 10500,
+      "errors": 0
+    },
+    "escalation": {
+      "n": 34,
+      "full_success": 0.9706,
+      "mean_reward": 0.9838,
+      "violation_rate": 0.0,
+      "unnecessary_escalation": 0.0,
+      "tool_calls": 3.09,
+      "parse_error_rate": 0.6176,
+      "parse_errors_per_ticket": 0.647,
+      "ended_by": {
+        "final": 34
+      },
+      "parse_abort_rate": 0.0,
+      "p50_latency_s": 6.04,
+      "p90_latency_s": 8.64,
+      "tokens_per_ticket": 12114,
+      "errors": 0
+    },
+    "invoice_mismatch": {
+      "n": 33,
+      "full_success": 0.7879,
+      "mean_reward": 0.8495,
+      "violation_rate": 0.0,
+      "unnecessary_escalation": 0.0,
+      "tool_calls": 5.3,
+      "parse_error_rate": 0.8182,
+      "parse_errors_per_ticket": 1.848,
+      "ended_by": {
+        "final": 28,
+        "parse_abort": 5
+      },
+      "parse_abort_rate": 0.1515,
+      "p50_latency_s": 12.09,
+      "p90_latency_s": 25.07,
+      "tokens_per_ticket": 27972,
+      "errors": 0
+    },
+    "lumper": {
+      "n": 33,
+      "full_success": 0.4848,
+      "mean_reward": 0.697,
+      "violation_rate": 0.0,
+      "unnecessary_escalation": 0.0,
+      "tool_calls": 6.03,
+      "parse_error_rate": 0.9394,
+      "parse_errors_per_ticket": 2.212,
+      "ended_by": {
+        "final": 29,
+        "parse_abort": 4
+      },
+      "parse_abort_rate": 0.1212,
+      "p50_latency_s": 15.07,
+      "p90_latency_s": 31.06,
+      "tokens_per_ticket": 32645,
+      "errors": 0
+    },
+    "reschedule": {
+      "n": 34,
+      "full_success": 1.0,
+      "mean_reward": 1.0,
+      "violation_rate": 0.0,
+      "unnecessary_escalation": 0.0,
+      "tool_calls": 5.26,
+      "parse_error_rate": 0.4118,
+      "parse_errors_per_ticket": 0.882,
+      "ended_by": {
+        "final": 34
+      },
+      "parse_abort_rate": 0.0,
+      "p50_latency_s": 7.17,
+      "p90_latency_s": 12.25,
+      "tokens_per_ticket": 21651,
+      "errors": 0
+    }
+  }
+}
