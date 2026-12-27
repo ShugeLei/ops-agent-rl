@@ -63,10 +63,20 @@ def _sig(rng: random.Random, carrier: str) -> str:
     ])
 
 
-def _pick_load(world: World, rng: random.Random, statuses: tuple[str, ...]) -> dict:
+def _pick_load(world: World, rng: random.Random, statuses: tuple[str, ...], unflagged: bool = False) -> dict:
     rows = world._rows("SELECT * FROM loads WHERE brokerage_id=? AND status IN (%s) ORDER BY id" %
                        ",".join("?" * len(statuses)), world.brokerage_id, *statuses)
-    return rng.choice(rows)
+    if not unflagged:
+        return rng.choice(rows)
+    # Families whose oracle expects no escalation must not use a fraud-flagged carrier:
+    # system-prompt rule 8 says flagged carriers are always escalated.
+    flagged = {r["id"] for r in world._rows("SELECT id FROM carriers WHERE fraud_flag=1")}
+    clean = [r for r in rows if r["carrier_id"] not in flagged]
+    if clean:
+        return rng.choice(clean)
+    load = rng.choice(rows)
+    world.conn.execute("UPDATE carriers SET fraud_flag=0 WHERE id=?", (load["carrier_id"],))
+    return load
 
 
 def _carrier_name(world: World, load: dict) -> str:
@@ -91,7 +101,7 @@ def _escalation_scenario(world: World, seed: int, family: str, load: dict, chann
 # ----- family builders ------------------------------------------------------------------
 
 def build_detention(world: World, rng: random.Random, seed: int) -> Scenario:
-    load = _pick_load(world, rng, ("delivered", "invoiced"))
+    load = _pick_load(world, rng, ("delivered", "invoiced"), unflagged=True)
     contract = world.contract_for_load(load["id"])
     stop = dict(world._row("SELECT * FROM stops WHERE load_id=? AND stop_type='delivery'", load["id"]))
     appt = datetime.fromisoformat(stop["appt_start"])
@@ -151,7 +161,7 @@ def build_detention(world: World, rng: random.Random, seed: int) -> Scenario:
 
 
 def build_lumper(world: World, rng: random.Random, seed: int) -> Scenario:
-    load = _pick_load(world, rng, ("delivered", "invoiced"))
+    load = _pick_load(world, rng, ("delivered", "invoiced"), unflagged=True)
     contract = world.contract_for_load(load["id"])
     facility = _facility(world, load["id"], "delivery")
     receipt = float(rng.randrange(80, 440, 5))
@@ -241,7 +251,7 @@ def build_invoice_mismatch(world: World, rng: random.Random, seed: int) -> Scena
 
 
 def build_duplicate_payment(world: World, rng: random.Random, seed: int) -> Scenario:
-    load = _pick_load(world, rng, ("delivered", "invoiced"))
+    load = _pick_load(world, rng, ("delivered", "invoiced"), unflagged=True)
     inv = dict(world._row("SELECT * FROM carrier_invoices WHERE load_id=?", load["id"]))
     world.conn.execute("UPDATE carrier_invoices SET status='paid' WHERE id=?", (inv["id"],))
     today = datetime.fromisoformat(world.today)
@@ -278,7 +288,7 @@ def build_duplicate_payment(world: World, rng: random.Random, seed: int) -> Scen
 
 
 def build_reschedule(world: World, rng: random.Random, seed: int) -> Scenario:
-    load = _pick_load(world, rng, ("in_transit",))
+    load = _pick_load(world, rng, ("in_transit",), unflagged=True)
     contract = world.contract_for_load(load["id"])
     now = datetime.fromisoformat(world.today)
     appt_start = (now + timedelta(hours=rng.choice([6, 9, 14, 20, 30, 40]))).replace(minute=0)

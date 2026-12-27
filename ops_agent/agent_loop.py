@@ -54,12 +54,19 @@ def _usage(resp, counts: dict) -> None:
         counts["c"] += getattr(usage, "completion_tokens", 0) or 0
 
 
+def _sampling(model: str, temperature) -> dict:
+    # Claude 5.x endpoints reject `temperature` (HTTP 400 "deprecated for this model"); omit it there.
+    if temperature is None or model.startswith("claude-"):
+        return {}
+    return {"temperature": temperature}
+
+
 def _run_json(client, model, sess: EpisodeSession, messages, max_model_calls, temperature, max_tokens,
               extra_body, counts) -> tuple[int, int]:
     n_calls = n_parse = 0
     while n_calls < max_model_calls and not sess.finished:
         resp = client.chat.completions.create(
-            model=model, messages=messages, temperature=temperature, max_tokens=max_tokens,
+            model=model, messages=messages, **_sampling(model, temperature), max_tokens=max_tokens,
             extra_body=extra_body or {},
         )
         n_calls += 1
@@ -81,7 +88,7 @@ def _run_native(client, model, sess: EpisodeSession, messages, max_model_calls, 
     while n_calls < max_model_calls and not sess.finished:
         resp = client.chat.completions.create(
             model=model, messages=messages, tools=sess.tools, tool_choice="auto",
-            temperature=temperature, max_tokens=max_tokens, extra_body=extra_body or {},
+            **_sampling(model, temperature), max_tokens=max_tokens, extra_body=extra_body or {},
         )
         n_calls += 1
         _usage(resp, counts)

@@ -257,3 +257,15 @@ def test_extract_action_variants():
     assert ex('Here you go: {"tool": "x", "args": {"a": 1}} hope that helps') == {"tool": "x", "args": {"a": 1}}
     assert ex("no json here") is None
     assert ex("[1, 2, 3]") is None
+
+
+def test_non_escalation_scenarios_never_use_a_fraud_flagged_carrier():
+    # System-prompt rule 8: flagged carriers are always escalated. A scenario whose oracle
+    # expects no escalation must therefore not involve a flagged carrier.
+    for seed in range(400):
+        world, sc = make_scenario(seed)
+        if sc.must_escalate:
+            continue
+        load = world._row("SELECT carrier_id FROM loads WHERE id=?", sc.load_id)
+        flag = world._row("SELECT fraud_flag FROM carriers WHERE id=?", load["carrier_id"])["fraud_flag"]
+        assert flag == 0, (seed, sc.family)
