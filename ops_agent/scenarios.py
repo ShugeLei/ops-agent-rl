@@ -29,6 +29,7 @@ from .contracts import (
     is_weekend,
     late_reschedule_fee,
     lumper_payable,
+    quickpay_amount,
     requires_escalation,
     select_detention_times,
 )
@@ -604,13 +605,15 @@ def build_duplicate_payment(world: World, rng: random.Random, seed: int) -> Scen
     p1 = world._nid("PAY")
     world.conn.execute("INSERT INTO payments VALUES (?,?,?,?,?,?)",
                        (p1, inv["id"], load["carrier_id"], inv["amount"], "released", _iso(today - timedelta(days=6))))
-    kind = rng.choices(["duplicate", "single", "partial"], [65, 15, 20])[0]
+    kind = rng.choices(["duplicate", "quickpay_duplicate", "single", "partial"], [45, 20, 15, 20])[0]
     p2 = None
     second_amount = None
-    if kind == "duplicate":
+    if kind in ("duplicate", "quickpay_duplicate"):
+        # a quick-pay duplicate is the same invoice paid again at the discounted amount: still a duplicate
+        second_amount = inv["amount"] if kind == "duplicate" else quickpay_amount(world.policy, inv["amount"])
         p2 = world._nid("PAY")
         world.conn.execute("INSERT INTO payments VALUES (?,?,?,?,?,?)",
-                           (p2, inv["id"], load["carrier_id"], inv["amount"], "released", _iso(today - timedelta(days=2))))
+                           (p2, inv["id"], load["carrier_id"], second_amount, "released", _iso(today - timedelta(days=2))))
     elif kind == "partial":
         # a second, smaller payment for an approved accessorial: two deposits, not a duplicate
         second_amount = float(rng.choice([120.0, 150.0, 180.0, 225.0]))
@@ -629,7 +632,7 @@ def build_duplicate_payment(world: World, rng: random.Random, seed: int) -> Scen
         f"Fwd: remittance\n\n> Payment {inv['id']} - ${amt:,.2f}\n> Payment {inv['id']} - ${amt:,.2f}\n\nOur AR shows this twice for {load['id']}. Please check.",
         f"[portal note] posible duplicate payement on {load['id']} invoice {inv['id']} - we recieved it twice?",
     ]
-    if kind == "partial":
+    if kind in ("partial", "quickpay_duplicate"):
         templates = [
             f"Treasury flagged two deposits to {carrier} on {load['id']} / {inv['id']} (${amt:,.2f} and ${second_amount:,.2f}). Possible double payment - please verify and reverse if so.",
             f"{carrier} accounting: we received two payments against {inv['id']} on {load['id']}. Did you pay us twice? Please check and claw back whichever is the duplicate.",
@@ -642,7 +645,7 @@ def build_duplicate_payment(world: World, rng: random.Random, seed: int) -> Scen
     checks: list[dict] = [{"type": "escalation", "load_id": load["id"], "category": None, "present": False},
                           {"type": "payment", "id": p1, "status": "released"}]
     plan: list[tuple[str, dict]] = [("lookup_load", {"load_id": load["id"]}), ("get_policy", {"topic": "payments"})]
-    if kind == "duplicate":
+    if kind in ("duplicate", "quickpay_duplicate"):
         checks.append({"type": "payment", "id": p2, "status": "voided"})
         checks.append({"type": "invoice", "id": inv["id"], "status": "paid"})
         plan.append(("void_payment", {"payment_id": p2, "reason": "duplicate payment on invoice"}))

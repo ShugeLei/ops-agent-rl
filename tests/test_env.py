@@ -417,7 +417,8 @@ def _seeds_with(tag: str, family: str | None = None, n: int = 3, limit: int = 15
 def test_every_v2_subcase_is_generated_and_oracle_solvable():
     needed = ["evidence_conflict", "evidence_precedent_missing", "escalate_missing_proof", "tier2", "weekend",
               "late_filing", "needs_preapproval", "preapproved", "facility_mismatch", "multi_typo", "multi_other_tenant",
-              "ordering_detention", "ordering_lumper", "distractor", "compound_pickup_detention", "partial", "billed_correctly"]
+              "ordering_detention", "ordering_lumper", "distractor", "compound_pickup_detention", "partial", "billed_correctly",
+              "quickpay_duplicate"]
     seen = {}
     for seed in range(600):
         _, sc = make_scenario(seed)

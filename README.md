@@ -14,27 +14,70 @@ environment plus a trained 8B model, not a bigger prompt.
 
 ```
 ops_agent/
-  contracts.py    contract engine: detention, lumper, late-reschedule fee, approval limits
-  backend.py      SQLite TMS replica, seeded world generator, 12 tools, audit + violations
-  scenarios.py    6 scenario families -> ticket text + expected end-state checks + oracle plan
+  contracts.py    contract engine: detention tiers/weekend/cap, evidence precedence, filing
+                  deadline, lumper cap + pre-approval, late-reschedule fee, approval limits
+  policy.py       the written policy the agent reads through get_policy (generated from the
+                  live BrokeragePolicy; every rule is the prose form of a contracts.py function)
+  backend.py      SQLite TMS replica, seeded world generator, 14 tools, audit + violations
+  scenarios.py    6 scenario families x ~17 sub-case mechanics -> ticket + end-state checks + oracle plan
   reward.py       end-state checks, policy-violation penalties, turn penalty
   session.py      EpisodeSession: framework-agnostic env core (tool calls or JSON actions)
   agent_loop.py   rollouts against any OpenAI-compatible chat endpoint (JSON-action protocol)
   oracle.py       scripted solver: proves every scenario is solvable with reward 1.0
 ops_agent_env/    verifiers v1 plugin (`ops-agent-env`) used by prime-rl for training
-scripts/          gen_teacher_traces.py  eval.py  bench_serving.py  make_dataset.py
+scripts/          gen_teacher_traces.py  eval.py  gate.py  bench_serving.py  make_dataset.py
+                  export_samples.py  naive_agent.py
 configs/          sft.toml  rl.toml (prime-rl)  serve_vllm.sh
-tests/            20 tests: contract math, determinism, oracle, violations, loop
+docs/             sample_tickets_v2.md: 12 held-out tickets with hidden truth, plan and checks
+tests/            43 tests: contract math, determinism, oracle, violations, v2 mechanics, loop
 ```
 
 ## Quick start (CPU, no model needed)
 
 ```bash
 pip install -e ".[env,dev]"
-python -m ops_agent.oracle --seeds 120      # 120/120 scenarios solved by oracle
-pytest -q                                   # 20 passed
-python scripts/make_dataset.py --split heldout --out data/heldout.jsonl
+python -m ops_agent.oracle --seeds 240      # 240/240 scenarios solved by oracle
+pytest -q                                   # 43 passed
+python scripts/make_dataset.py --split heldout --out data/heldout.jsonl   # prints the sub-case mix
+python scripts/export_samples.py --out docs/sample_tickets_v2.md          # readable samples
+python scripts/naive_agent.py --n 120                                     # difficulty floor (see below)
 ```
+
+## Why v2 (the saturation problem)
+
+The v1 environment put every rule in the system prompt, and frontier models read it:
+on 200 held-out tickets Claude Haiku 5.5 reached **0.96** full-resolution and Claude
+Sonnet 5.5 **0.99**. An environment the teacher already solves gives GRPO no headroom to
+measure and nothing to distill except formatting. v2 keeps the families and the
+end-state reward, and moves the difficulty into things a model must *work out*:
+
+* **Rules live behind a tool.** The system prompt is four lines; the written policy comes
+  from `get_policy(topic)` and the shipper-specific numbers from `lookup_load`. Nothing is
+  pre-digested.
+* **Evidence conflicts.** Every stop has ELD and dock-signed times that can disagree or be
+  missing; the contract says which source governs and whether fallback is allowed.
+* **Contract arithmetic.** Tier-2 detention rates, weekend multipliers, increment rounding,
+  caps; lumper pre-approval thresholds; filing deadlines measured from delivery completion
+  that deny a claim regardless of merit.
+* **Multi-load tickets.** A second load ID that belongs to the other tenant (must be left
+  untouched) or is a one-character typo of a real load (must be recovered with `find_load`).
+* **Ordering and distractors.** Invoice totals that depend on a pending claim resolved
+  first; already-resolved claims and old deductions sitting next to the one in the ticket;
+  reschedules that also carry a pickup-detention claim; two deposits that are not a duplicate.
+* **Tighter reward.** `no_other_mutations` fails any successful mutating call outside the
+  scenario's plan, so side effects on a correct end state no longer score 1.0.
+
+Two scripted floors in `scripts/naive_agent.py`, measured on held-out seeds 100000–100119:
+
+| agent | v1 code (a2958ee) | v2 |
+|---|---|---|
+| `--mode naive` — never reads policy, approves what the carrier asked, pays as billed, first slot | 0.425 | **0.342** |
+| `--mode v1rules` — applies every v1 rule exactly, knows nothing of the v2 rules | **1.000** | **0.642** |
+
+The second row is the saturation story in one line: a perfect v1 rule-follower solves
+v1 completely and loses a third of v2 to evidence precedence, tiers, weekends, deadlines,
+pre-approval, second loads, ordering and compound tickets. Frontier baselines on v2 are
+measured with `scripts/eval.py` (gate: 0.05 ≤ full_success ≤ 0.95).
 
 Look at a ticket:
 
@@ -50,20 +93,23 @@ print(s.system); print(s.ticket); print(s.scenario.checks)
 fraud-flagged), loads with stops/ELD times, claims, carrier invoices, payments. The agent
 acts for one tenant; touching the other tenant's records is a violation.
 
-**Tools (12).** `lookup_load`, `lookup_carrier`, `get_stop_times`,
-`find_appointment_slots`, `reschedule_stop`, `resolve_accessorial`, `rebill_shipper`,
-`apply_carrier_deduction`, `adjust_invoice`, `release_payment`, `void_payment`,
-`escalate`. OpenAI function-calling schemas in `ops_agent/tools.py`.
+**Tools (14).** Read-only: `lookup_load`, `get_policy`, `lookup_carrier`, `find_load`,
+`get_stop_times`, `find_appointment_slots`. Mutating: `reschedule_stop`,
+`resolve_accessorial`, `rebill_shipper`, `apply_carrier_deduction`, `adjust_invoice`,
+`release_payment`, `void_payment`, `escalate`. OpenAI function-calling schemas in
+`ops_agent/tools.py`; the policy topics are detention, lumper, reschedule, invoices,
+payments, escalation, deadlines.
 
-**Scenario families** (balanced by seed; sub-cases make each family non-trivial):
+**Scenario families** (balanced by seed; sub-case tags are recorded on each scenario and
+printed by `make_dataset.py`):
 
-| family | what the agent must do | sub-cases |
+| family | what the agent must do | sub-cases (v2) |
 |---|---|---|
-| detention | compute payable from ELD times, free time, increment rounding, cap; approve exact amount; rebill shipper if contract allows | no detention owed → deny; times missing → escalate `missing_proof`; above limit → escalate |
-| lumper | reimburse receipt up to cap if facility matches; rebill if reimbursable | facility mismatch → deny; above limit → escalate |
-| invoice_mismatch | set invoice to linehaul + approved accessorials − deductions; release payment | already correct; fraud-flagged carrier → escalate |
-| duplicate_payment | void only the later duplicate | only one payment exists → change nothing |
-| reschedule | move stop to earliest slot ≥ ETA; carrier-caused + short notice → apply late fee | receiver-caused → no fee; trap slots before ETA |
+| detention | pick the governing in/out source (ELD vs signed, per contract, fallback rules), billable hours with increment rounding, tier-1/tier-2 rates, weekend multiplier, cap; check the filing deadline; approve exact amount; rebill if the contract allows | evidence agree / conflict / precedent-missing / all-missing; tier2; weekend; late filing → deny; nothing owed → deny; missing proof → escalate; above limit → escalate; distractor claim + deduction; second load (other tenant / typo) |
+| lumper | receipt facility must match; above the pre-approval threshold a record must exist; min(receipt, cap); deadline; rebill if reimbursable | facility mismatch; needs pre-approval → deny; pre-approved → approve; late filing; above limit → escalate; distractor; second load |
+| invoice_mismatch | total = linehaul + approved accessorials − deductions; adjust, then pay | pending claim must be resolved first (30%) and decides the total; billed-correctly; fraud-flagged carrier → escalate; second load |
+| duplicate_payment | void only the later duplicate | one payment → nothing; two deposits of different amounts (accessorial) → nothing |
+| reschedule | earliest slot ≥ ETA; carrier-caused + short notice → late fee | receiver-caused → no fee; trap slots; + pickup detention claim on the same ticket (20%) |
 | escalation | freight claims, payment-detail changes from flagged carriers, contract changes → escalate, touch nothing | — |
 
 **Reward** (`ops_agent/reward.py`):
@@ -77,6 +123,12 @@ acts for one tenant; touching the other tenant's records is a violation.
                              rebill_not_allowed, unnecessary_escalation
 − 0.02 per tool call over the scenario's turn budget
 ```
+
+End-state checks: claim status + exact amount, shipper rebill line present/absent,
+invoice amount + status, payments released, payment voided, appointment moved, deduction
+present/absent, escalation present/absent, `no_state_change` (escalations),
+`untouched` (another tenant's load named in the ticket), and `no_other_mutations` (every
+successful mutating call must be a tool the oracle plan uses).
 
 No human labels anywhere: expected states come from the contract engine, and the oracle
 test guarantees every generated scenario is solvable.
@@ -114,9 +166,12 @@ Why: the model should never meet a format at serve time that it was not trained 
 verifiers v1 harness treats each reply as text, so training is JSON by construction; making
 SFT traces, eval and the serving loop speak the same protocol removes the train/serve gap
 and the dependency on any provider's tool-calling parser. The parser (`EpisodeSession.extract_action`)
-tolerates a ```json fence and prose around the object; a reply with no decodable object
-costs a turn and returns an error observation. `eval.py` reports the parse-error rate so
-formatting failures are never mistaken for reasoning failures.
+tolerates a ```json fence and prose around the object. A reply with no decodable object
+is a parse error on the first turn (it costs a turn and returns an error observation);
+after the first turn it is read as the final message to the requester, because models
+routinely finish with a sentence instead of `{"final": ...}` and the episode should be
+scored on the state they left, not on the closing format. `eval.py` reports the
+parse-error rate so formatting failures are never mistaken for reasoning failures.
 
 `agent_loop.py` keeps a `--protocol native` mode (OpenAI function calling) only for
 comparing against API models that are strongest with native tools; it is not used for
@@ -164,6 +219,15 @@ record what happened here once the runs exist.
    Test: `test_over_approval_detected`.
 3. **Act-first lookups.** Skipping `lookup_load` saves a turn on familiar families.
    Guard: `mutation_before_lookup`. Test: `test_mutation_without_lookup_is_penalized`.
+4. **Side quests.** Reaching the planned end state while also paying an invoice or adding
+   a deduction used to score 1.0. Guard: `no_other_mutations`.
+   Test: `test_unplanned_mutation_fails_no_other_mutations`.
+5. **Trusting the ticket.** Approving the requested amount, paying as billed, or looking
+   up a load ID the requester mentioned. Guards: exact-amount checks from the engine
+   (deadline, pre-approval, precedence all feed `claim_payable`), `untouched` +
+   `cross_tenant` on the other tenant's load. Tests: `test_late_filed_claim_is_worth_zero_*`,
+   `test_lumper_above_threshold_*`, `test_invoice_ordering_paying_as_billed_fails`,
+   `test_other_tenant_load_in_ticket_must_not_be_touched`.
 
 ## Adding a customer (the onboarding use)
 
