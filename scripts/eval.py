@@ -2,8 +2,12 @@
 
     # vLLM serving the RL checkpoint
     python scripts/eval.py --model ops-agent-8b --tag rl
-    # frontier API baseline
-    OPENAI_BASE_URL=https://api.openai.com/v1 python scripts/eval.py --model gpt-4.1 --tag api
+    # API baseline (ANTHROPIC_API_KEY in env or .env -> Anthropic's OpenAI-compatible endpoint)
+    python scripts/eval.py --model claude-sonnet-5-5 --tag sonnet --n 200
+    # OpenAI-compatible providers: set OPENAI_BASE_URL + OPENAI_API_KEY instead
+
+Protocol defaults to json (one JSON action per turn) so every number in the README is
+measured on the exact protocol the model is trained and served with.
 
 Writes results/<tag>.jsonl (per-episode) and prints the table the README uses:
 full-resolution rate, mean reward, violation rate, tool calls, latency, tokens — overall
@@ -21,7 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from ops_agent.agent_loop import run_episode  # noqa: E402
+from ops_agent.agent_loop import PROTOCOLS, run_episode  # noqa: E402
 from scripts.common import SPLITS, make_client, run_parallel  # noqa: E402
 
 
@@ -36,6 +40,8 @@ def summarize(rows: list[dict]) -> dict:
         "violation_rate": round(sum(1 for r in rows if r["violations"]) / len(rows), 4),
         "unnecessary_escalation": round(sum(1 for r in rows if "unnecessary_escalation" in r["violations"]) / len(rows), 4),
         "tool_calls": round(st.mean(r["n_tool_calls"] for r in rows), 2),
+        "parse_error_rate": round(sum(1 for r in rows if r.get("n_parse_errors", 0)) / len(rows), 4),
+        "parse_errors_per_ticket": round(st.mean(r.get("n_parse_errors", 0) for r in rows), 3),
         "p50_latency_s": round(st.median(lat), 2),
         "p90_latency_s": round(sorted(lat)[int(0.9 * (len(lat) - 1))], 2),
         "tokens_per_ticket": round(st.mean(r["prompt_tokens"] + r["completion_tokens"] for r in rows)),
@@ -52,6 +58,7 @@ def main() -> None:
     ap.add_argument("--workers", type=int, default=16)
     ap.add_argument("--temperature", type=float, default=0.0)
     ap.add_argument("--outdir", default="results")
+    ap.add_argument("--protocol", default="json", choices=list(PROTOCOLS))
     args = ap.parse_args()
 
     client = make_client()
@@ -61,7 +68,8 @@ def main() -> None:
     Path(args.outdir).mkdir(parents=True, exist_ok=True)
     rows = []
     with open(Path(args.outdir) / f"{args.tag}.jsonl", "w") as fo:
-        for res in run_parallel(lambda s: run_episode(client, args.model, s, temperature=args.temperature, keep_messages=True),
+        for res in run_parallel(lambda s: run_episode(client, args.model, s, temperature=args.temperature,
+                                                      keep_messages=True, protocol=args.protocol),
                                 seeds, args.workers):
             d = res.to_dict()
             fo.write(json.dumps(d) + "\n")
@@ -69,13 +77,15 @@ def main() -> None:
     by_family = defaultdict(list)
     for r in rows:
         by_family[r["family"]].append(r)
-    report = {"tag": args.tag, "model": args.model, "split": args.split, "overall": summarize(rows),
+    report = {"tag": args.tag, "model": args.model, "split": args.split, "protocol": args.protocol,
+              "overall": summarize(rows),
               "by_family": {f: summarize(v) for f, v in sorted(by_family.items())}}
     (Path(args.outdir) / f"{args.tag}_summary.json").write_text(json.dumps(report, indent=2))
     print(json.dumps(report["overall"], indent=2))
-    print(f"{'family':18s} {'n':>4s} {'full':>6s} {'reward':>7s} {'viol':>6s} {'calls':>6s}")
+    print(f"{'family':18s} {'n':>4s} {'full':>6s} {'reward':>7s} {'viol':>6s} {'calls':>6s} {'parse':>6s}")
     for f, s in report["by_family"].items():
-        print(f"{f:18s} {s['n']:4d} {s['full_success']:6.2f} {s['mean_reward']:7.3f} {s['violation_rate']:6.2f} {s['tool_calls']:6.2f}")
+        print(f"{f:18s} {s['n']:4d} {s['full_success']:6.2f} {s['mean_reward']:7.3f} {s['violation_rate']:6.2f} "
+              f"{s['tool_calls']:6.2f} {s['parse_error_rate']:6.2f}")
 
 
 if __name__ == "__main__":

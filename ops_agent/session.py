@@ -57,17 +57,41 @@ class EpisodeSession:
         except ToolError as e:
             return json.dumps({"error": str(e)})
 
+    @staticmethod
+    def extract_action(reply: str) -> dict | None:
+        """Pull the first top-level JSON object out of a reply.
+
+        Tolerates a ```json fence, prose before or after the object, and trailing text.
+        Returns None when no JSON object can be decoded.
+        """
+        text = (reply or "").strip()
+        if "```" in text:
+            # take the body of the first fenced block if there is one
+            parts = text.split("```")
+            if len(parts) >= 3:
+                body = parts[1]
+                if body.lower().startswith("json"):
+                    body = body[4:]
+                text = body.strip() or text
+        decoder = json.JSONDecoder()
+        start = text.find("{")
+        while start != -1:
+            try:
+                obj, _ = decoder.raw_decode(text[start:])
+            except json.JSONDecodeError:
+                start = text.find("{", start + 1)
+                continue
+            if isinstance(obj, dict):
+                return obj
+            start = text.find("{", start + 1)
+        return None
+
     def step_json(self, reply: str) -> tuple[str | None, bool]:
         """Parse a JSON action reply. Returns (observation, done)."""
-        text = reply.strip()
-        if text.startswith("```"):
-            text = "\n".join(text.splitlines()[1:-1]).strip()
-        try:
-            action = json.loads(text)
-        except json.JSONDecodeError:
-            return json.dumps({"error": "reply must be a single JSON object"}), False
-        if not isinstance(action, dict):
-            return json.dumps({"error": "reply must be a JSON object"}), False
+        action = self.extract_action(reply)
+        if action is None:
+            return json.dumps({"error": "reply must contain a single JSON object: "
+                                        '{"tool": name, "args": {...}} or {"final": "..."}'}), False
         if "final" in action:
             self.finish(str(action["final"]))
             return None, True

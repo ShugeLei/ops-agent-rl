@@ -19,7 +19,7 @@ ops_agent/
   scenarios.py    6 scenario families -> ticket text + expected end-state checks + oracle plan
   reward.py       end-state checks, policy-violation penalties, turn penalty
   session.py      EpisodeSession: framework-agnostic env core (tool calls or JSON actions)
-  agent_loop.py   rollouts against any OpenAI-compatible endpoint with native tool calling
+  agent_loop.py   rollouts against any OpenAI-compatible chat endpoint (JSON-action protocol)
   oracle.py       scripted solver: proves every scenario is solvable with reward 1.0
 ops_agent_env/    verifiers v1 plugin (`ops-agent-env`) used by prime-rl for training
 scripts/          gen_teacher_traces.py  eval.py  bench_serving.py  make_dataset.py
@@ -84,9 +84,11 @@ test guarantees every generated scenario is solvable.
 ## Pipeline
 
 ```bash
-# 1. teacher traces, rejection-sampled on reward == 1.0
-export OPENAI_BASE_URL=https://api.openai.com/v1 OPENAI_API_KEY=...
-python scripts/gen_teacher_traces.py --model <teacher> --n 6000 --out data/sft.jsonl
+# 0. endpoint: put ANTHROPIC_API_KEY=... in .env (Anthropic's OpenAI-compatible endpoint is the
+#    default when it is set), or set OPENAI_BASE_URL + OPENAI_API_KEY for any other provider.
+
+# 1. teacher traces, rejection-sampled on reward == 1.0 (cheap model is fine: the verifier filters)
+python scripts/gen_teacher_traces.py --model claude-haiku-5-5 --n 2000 --out data/sft.jsonl
 
 # 2. SFT warm-up, then GRPO (prime-rl; see configs/*.toml, verify keys for your version)
 uv run sft @ configs/sft.toml
@@ -95,16 +97,40 @@ uv run rl  @ configs/rl.toml          # inference (vLLM) + orchestrator + traine
 # 3. serve + evaluate
 bash configs/serve_vllm.sh checkpoints/ops-agent-8b-rl
 python scripts/eval.py --model ops-agent-8b --tag rl
-OPENAI_BASE_URL=https://api.openai.com/v1 python scripts/eval.py --model <teacher> --tag api
+python scripts/eval.py --model claude-sonnet-5-5 --tag sonnet --n 200   # API baseline / headroom check
 
 # 4. serving benchmark / unit economics
 python scripts/bench_serving.py --model ops-agent-8b --concurrency 32 --n 256 --gpu-usd-per-hour 1.10
 ```
 
-Training uses the verifiers v1 plugin (`ops_agent_env`): the model emits one JSON action
-per turn and the env steps host-side. Evaluation and production use native tool calling
-through `agent_loop.py`. Both paths drive the same `EpisodeSession`, so the reward is
-identical.
+## One protocol everywhere
+
+SFT data, RL rollouts, evaluation and serving all use the same **JSON-action protocol**:
+the model replies with exactly one JSON object per turn — `{"tool": name, "args": {...}}`
+or `{"final": "<message to the requester>"}` — and the tool result comes back as the next
+*user* message. The tool list is part of the first user message (`EpisodeSession.json_action_prompt()`).
+
+Why: the model should never meet a format at serve time that it was not trained on. The
+verifiers v1 harness treats each reply as text, so training is JSON by construction; making
+SFT traces, eval and the serving loop speak the same protocol removes the train/serve gap
+and the dependency on any provider's tool-calling parser. The parser (`EpisodeSession.extract_action`)
+tolerates a ```json fence and prose around the object; a reply with no decodable object
+costs a turn and returns an error observation. `eval.py` reports the parse-error rate so
+formatting failures are never mistaken for reasoning failures.
+
+`agent_loop.py` keeps a `--protocol native` mode (OpenAI function calling) only for
+comparing against API models that are strongest with native tools; it is not used for
+training. `configs/serve_vllm.sh` still enables vLLM's tool-call parser so the checkpoint
+can be probed either way, but production traffic runs the JSON protocol.
+
+Training uses the verifiers v1 plugin (`ops_agent_env`); evaluation and production use
+`agent_loop.py`. Both drive the same `EpisodeSession`, so the reward is identical.
+
+**Endpoints.** `scripts/common.py` resolves the model endpoint as: explicit `OPENAI_BASE_URL`
+/ `OPENAI_API_KEY` → else `ANTHROPIC_API_KEY` via Anthropic's OpenAI-compatible endpoint
+(`https://api.anthropic.com/v1/`, model names such as `claude-sonnet-5-5`, `claude-haiku-5-5`)
+→ else local vLLM at `http://localhost:8000/v1`. A `.env` file in the repo root is loaded
+automatically and is git-ignored.
 
 ## Results (held-out split, seeds 100000–100599)
 

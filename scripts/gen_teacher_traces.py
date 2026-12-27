@@ -1,13 +1,16 @@
 """Generate SFT data from a teacher model with rejection sampling.
 
-Runs the teacher through the native tool-calling loop on training seeds, keeps only
-episodes with reward == 1.0 (right end state, zero violations), and writes them in
-chat format with the tool schema attached, ready for an SFT trainer.
+Runs the teacher on training seeds with the JSON-action protocol (the same protocol the
+RL environment and serving use), keeps only episodes with reward == 1.0 (right end state,
+zero violations), and writes them as plain chat transcripts ready for an SFT trainer.
 
-    export OPENAI_BASE_URL=https://api.openai.com/v1 OPENAI_API_KEY=...
-    python scripts/gen_teacher_traces.py --model gpt-4.1 --n 6000 --out data/sft.jsonl
+    export ANTHROPIC_API_KEY=...        # or OPENAI_BASE_URL + OPENAI_API_KEY; .env works too
+    python scripts/gen_teacher_traces.py --model claude-haiku-5-5 --n 2000 --out data/sft.jsonl
 
-Output: one JSON object per line {"messages": [...], "tools": [...], "meta": {...}}.
+Output: one JSON object per line {"messages": [...], "protocol": "json", "meta": {...}}.
+In json mode every message is a plain role/content pair: system (policy), user (ticket +
+tool list), assistant (one JSON action), user (tool observation), ... assistant ({"final"}).
+With --protocol native the rows also carry "tools" (OpenAI schemas) and tool_calls.
 """
 
 from __future__ import annotations
@@ -20,7 +23,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from ops_agent.agent_loop import run_episode  # noqa: E402
+from ops_agent.agent_loop import PROTOCOLS, run_episode  # noqa: E402
 from ops_agent.tools import openai_tools  # noqa: E402
 from scripts.common import SPLITS, make_client, run_parallel  # noqa: E402
 
@@ -36,6 +39,7 @@ def main() -> None:
     ap.add_argument("--temperature", type=float, default=0.3)
     ap.add_argument("--keep-partial", type=float, default=None,
                     help="also keep episodes with reward >= this (default: only 1.0)")
+    ap.add_argument("--protocol", default="json", choices=list(PROTOCOLS))
     args = ap.parse_args()
 
     client = make_client()
@@ -45,11 +49,15 @@ def main() -> None:
     seen = Counter()
     threshold = 1.0 if args.keep_partial is None else args.keep_partial
     with open(args.out, "w") as fo, open(args.rejects, "w") as fr:
-        for res in run_parallel(lambda s: run_episode(client, args.model, s, temperature=args.temperature), seeds, args.workers):
+        for res in run_parallel(lambda s: run_episode(client, args.model, s, temperature=args.temperature,
+                                                      protocol=args.protocol), seeds, args.workers):
             seen[res.family] += 1
-            rec = {"messages": res.messages, "tools": openai_tools(),
+            rec = {"messages": res.messages, "protocol": args.protocol,
                    "meta": {"seed": res.seed, "family": res.family, "reward": res.reward,
-                            "violations": res.violations, "n_tool_calls": res.n_tool_calls}}
+                            "violations": res.violations, "n_tool_calls": res.n_tool_calls,
+                            "n_parse_errors": res.n_parse_errors, "model": args.model}}
+            if args.protocol == "native":
+                rec["tools"] = openai_tools()
             if res.error is None and res.reward >= threshold:
                 kept[res.family] += 1
                 fo.write(json.dumps(rec) + "\n")

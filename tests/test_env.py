@@ -173,10 +173,87 @@ class _FakeOracleClient:
         return types.SimpleNamespace(choices=[types.SimpleNamespace(message=msg)], usage=usage)
 
 
-def test_agent_loop_end_to_end_with_fake_client():
+def test_agent_loop_native_protocol_with_fake_client():
     client = _FakeOracleClient()
     for seed in range(12):
-        res = run_episode(client, "fake", seed)
+        res = run_episode(client, "fake", seed, protocol="native")
         assert res.error is None, res.error
         assert res.full_success and res.reward == 1.0, (seed, res.family, res.violations)
         assert res.messages[-1]["role"] == "assistant" and res.final_message == "Done."
+        assert res.protocol == "native" and res.n_parse_errors == 0
+
+
+# ---------- JSON-action protocol (the one used for SFT, RL, eval and serving) ----------
+def _oracle_plan(seed: int) -> list[tuple[str, dict]]:
+    sess = EpisodeSession(seed)
+    plan = [("lookup_load", {"load_id": sess.scenario.load_id})]
+    if sess.scenario.family == "detention" and not sess.scenario.must_escalate:
+        plan.append(("get_stop_times", {"load_id": sess.scenario.load_id, "stop_type": "delivery"}))
+    return plan + list(sess.scenario.plan)
+
+
+class _FakeJsonClient:
+    """Replays the oracle plan as JSON-action replies, with realistic formatting noise:
+    the first action is wrapped in a ```json fence, the second carries trailing prose,
+    and (optionally) one malformed reply is injected before the plan starts."""
+
+    def __init__(self, malformed_first: bool = False):
+        self.chat = types.SimpleNamespace(completions=types.SimpleNamespace(create=self._create))
+        self.malformed_first = malformed_first
+        self.calls = 0
+
+    def _create(self, model, messages, **kw):
+        assert "tools" not in kw, "json protocol must not pass native tool schemas"
+        self.calls += 1
+        load_id = messages[1]["content"].split("Load ")[1].split("\n")[0]
+        seed = int(load_id.split("-")[1][:3])
+        plan = _oracle_plan(seed)
+        n_assistant = sum(1 for m in messages if m["role"] == "assistant")
+        idx = n_assistant - (1 if self.malformed_first else 0)
+        if self.malformed_first and n_assistant == 0:
+            content = "Sure! Let me look into that for you."
+        elif idx >= len(plan):
+            content = 'All set. {"final": "Resolved per policy."}'
+        else:
+            name, args = plan[idx]
+            body = json.dumps({"tool": name, "args": args})
+            if idx == 0:
+                content = f"I will start by looking up the load.\n```json\n{body}\n```"
+            elif idx == 1:
+                content = f"{body}\n\nThat should give me the recorded times."
+            else:
+                content = body
+        msg = types.SimpleNamespace(content=content, tool_calls=None)
+        usage = types.SimpleNamespace(prompt_tokens=120, completion_tokens=25)
+        return types.SimpleNamespace(choices=[types.SimpleNamespace(message=msg)], usage=usage)
+
+
+def test_agent_loop_json_protocol_end_to_end():
+    client = _FakeJsonClient()
+    for seed in range(12):
+        res = run_episode(client, "fake", seed)  # json is the default protocol
+        assert res.error is None, res.error
+        assert res.full_success and res.reward == 1.0, (seed, res.family, res.violations, res.messages[-3:])
+        assert res.protocol == "json" and res.n_parse_errors == 0
+        roles = [m["role"] for m in res.messages]
+        assert roles[0] == "system" and roles[1] == "user"
+        assert all(r in ("system", "user", "assistant") for r in roles)   # plain chat, SFT-ready
+        assert roles[2:] == ["assistant", "user"] * (len(roles[2:]) // 2) + ["assistant"]
+        assert res.final_message == "Resolved per policy."
+
+
+def test_agent_loop_json_protocol_malformed_reply_continues():
+    client = _FakeJsonClient(malformed_first=True)
+    res = run_episode(client, "fake", 7)
+    assert res.n_parse_errors == 1
+    assert "error" in res.messages[3]["content"]          # the observation after the bad reply
+    assert res.full_success and res.reward == 1.0          # episode recovered and finished
+
+
+def test_extract_action_variants():
+    ex = EpisodeSession.extract_action
+    assert ex('{"final": "ok"}') == {"final": "ok"}
+    assert ex('```json\n{"tool": "x", "args": {}}\n```') == {"tool": "x", "args": {}}
+    assert ex('Here you go: {"tool": "x", "args": {"a": 1}} hope that helps') == {"tool": "x", "args": {"a": 1}}
+    assert ex("no json here") is None
+    assert ex("[1, 2, 3]") is None

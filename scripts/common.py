@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 from typing import Callable, Iterable
 
 # Seed ranges are the dataset split. Train and held-out never overlap, and the held-out
@@ -14,14 +15,47 @@ SPLITS = {
     "smoke": range(200_000, 200_030),
 }
 
+ANTHROPIC_OPENAI_COMPAT_URL = "https://api.anthropic.com/v1/"
+
+
+def load_dotenv(path: str | os.PathLike = ".env") -> None:
+    """Minimal .env loader (KEY=VALUE lines, '#' comments, optional quotes). No dependency.
+
+    Existing environment variables win; the file never overrides them.
+    """
+    p = Path(path)
+    if not p.is_file():
+        return
+    for raw in p.read_text().splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, val = line.partition("=")
+        key, val = key.strip(), val.strip()
+        if key.startswith("export "):
+            key = key[7:].strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in "\"'":
+            val = val[1:-1]
+        os.environ.setdefault(key, val)
+
+
+def resolve_endpoint(base_url: str | None = None, api_key: str | None = None) -> tuple[str, str]:
+    """Pick the endpoint: explicit args > OPENAI_BASE_URL/OPENAI_API_KEY > Anthropic
+    (OpenAI-compatible endpoint, when ANTHROPIC_API_KEY is set) > local vLLM."""
+    load_dotenv()
+    if base_url or os.environ.get("OPENAI_BASE_URL"):
+        return (base_url or os.environ["OPENAI_BASE_URL"],
+                api_key or os.environ.get("OPENAI_API_KEY", "EMPTY"))
+    if os.environ.get("ANTHROPIC_API_KEY"):
+        return ANTHROPIC_OPENAI_COMPAT_URL, api_key or os.environ["ANTHROPIC_API_KEY"]
+    return "http://localhost:8000/v1", api_key or os.environ.get("OPENAI_API_KEY", "EMPTY")
+
 
 def make_client(base_url: str | None = None, api_key: str | None = None):
     from openai import OpenAI
 
-    return OpenAI(
-        base_url=base_url or os.environ.get("OPENAI_BASE_URL", "http://localhost:8000/v1"),
-        api_key=api_key or os.environ.get("OPENAI_API_KEY", "EMPTY"),
-    )
+    url, key = resolve_endpoint(base_url, api_key)
+    return OpenAI(base_url=url, api_key=key)
 
 
 def run_parallel(fn: Callable[[int], object], seeds: Iterable[int], workers: int):

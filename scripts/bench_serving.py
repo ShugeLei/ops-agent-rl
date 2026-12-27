@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from ops_agent.agent_loop import run_episode  # noqa: E402
+from ops_agent.agent_loop import PROTOCOLS, run_episode  # noqa: E402
 from scripts.common import SPLITS, make_client, run_parallel  # noqa: E402
 
 
@@ -28,12 +28,14 @@ def main() -> None:
     ap.add_argument("--gpu-usd-per-hour", type=float, default=None)
     ap.add_argument("--usd-per-1m-input", type=float, default=None)
     ap.add_argument("--usd-per-1m-output", type=float, default=None)
+    ap.add_argument("--protocol", default="json", choices=list(PROTOCOLS))
     args = ap.parse_args()
 
     client = make_client()
     seeds = list(SPLITS["heldout"])[: args.n]
     t0 = time.perf_counter()
-    results = list(run_parallel(lambda s: run_episode(client, args.model, s, temperature=0.0, keep_messages=False),
+    results = list(run_parallel(lambda s: run_episode(client, args.model, s, temperature=0.0, keep_messages=False,
+                                                      protocol=args.protocol),
                                 seeds, args.concurrency))
     wall = time.perf_counter() - t0
     lat = sorted(r.latency_s for r in results)
@@ -42,7 +44,8 @@ def main() -> None:
     print(f"tickets={len(results)} wall={wall:.1f}s throughput={len(results) / wall * 60:.1f} tickets/min")
     print(f"latency p50={st.median(lat):.2f}s p90={lat[int(0.9 * (len(lat) - 1))]:.2f}s p99={lat[int(0.99 * (len(lat) - 1))]:.2f}s")
     print(f"tokens/ticket prompt={ptok / len(results):.0f} completion={ctok / len(results):.0f}")
-    print(f"full_success={sum(r.full_success for r in results) / len(results):.3f}")
+    print(f"full_success={sum(r.full_success for r in results) / len(results):.3f} "
+          f"parse_errors/ticket={sum(r.n_parse_errors for r in results) / len(results):.3f}")
     if args.gpu_usd_per_hour:
         print(f"cost/ticket (GPU) = ${args.gpu_usd_per_hour * wall / 3600 / len(results):.4f}")
     if args.usd_per_1m_input and args.usd_per_1m_output:

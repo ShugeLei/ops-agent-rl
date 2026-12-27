@@ -1,8 +1,16 @@
-"""Rollout loop against any OpenAI-compatible endpoint with native tool calling
-(vLLM `--enable-auto-tool-choice`, OpenAI, Together, Fireworks, ...).
+"""Rollout loop against any OpenAI-compatible chat endpoint.
 
-Used for teacher-trace generation, evaluation, and serving benchmarks. Training-time
-rollouts go through the verifiers adapter instead.
+Two protocols, one session:
+
+* ``json`` (default, used everywhere: SFT data, RL, eval, serving) — the model replies
+  with exactly one JSON object per turn, ``{"tool": name, "args": {...}}`` or
+  ``{"final": "..."}``; the tool result comes back as the next *user* message. No
+  provider-specific tool-calling features are needed, so the same chat transcript is
+  what the trainer renders and what vLLM serves.
+* ``native`` — OpenAI function calling (``tools=``/``tool_calls``). Kept for comparing
+  against API models that are strongest with native tools; not used for training.
+
+Both drive the same ``EpisodeSession`` so the reward is identical.
 """
 
 from __future__ import annotations
@@ -14,6 +22,8 @@ from typing import Any
 
 from .session import EpisodeSession
 
+PROTOCOLS = ("json", "native")
+
 
 @dataclass
 class EpisodeResult:
@@ -24,9 +34,11 @@ class EpisodeResult:
     violations: list[str]
     n_tool_calls: int
     n_model_calls: int
+    n_parse_errors: int
     latency_s: float
     prompt_tokens: int
     completion_tokens: int
+    protocol: str = "json"
     messages: list[dict] = field(default_factory=list)
     final_message: str | None = None
     error: str | None = None
@@ -35,54 +47,93 @@ class EpisodeResult:
         return self.__dict__
 
 
+def _usage(resp, counts: dict) -> None:
+    usage = getattr(resp, "usage", None)
+    if usage:
+        counts["p"] += getattr(usage, "prompt_tokens", 0) or 0
+        counts["c"] += getattr(usage, "completion_tokens", 0) or 0
+
+
+def _run_json(client, model, sess: EpisodeSession, messages, max_model_calls, temperature, max_tokens,
+              extra_body, counts) -> tuple[int, int]:
+    n_calls = n_parse = 0
+    while n_calls < max_model_calls and not sess.finished:
+        resp = client.chat.completions.create(
+            model=model, messages=messages, temperature=temperature, max_tokens=max_tokens,
+            extra_body=extra_body or {},
+        )
+        n_calls += 1
+        _usage(resp, counts)
+        content = resp.choices[0].message.content or ""
+        messages.append({"role": "assistant", "content": content})
+        if sess.extract_action(content) is None:
+            n_parse += 1
+        obs, done = sess.step_json(content)
+        if done:
+            break
+        messages.append({"role": "user", "content": obs})
+    return n_calls, n_parse
+
+
+def _run_native(client, model, sess: EpisodeSession, messages, max_model_calls, temperature, max_tokens,
+                extra_body, counts) -> tuple[int, int]:
+    n_calls = n_parse = 0
+    while n_calls < max_model_calls and not sess.finished:
+        resp = client.chat.completions.create(
+            model=model, messages=messages, tools=sess.tools, tool_choice="auto",
+            temperature=temperature, max_tokens=max_tokens, extra_body=extra_body or {},
+        )
+        n_calls += 1
+        _usage(resp, counts)
+        msg = resp.choices[0].message
+        assistant: dict = {"role": "assistant", "content": msg.content or ""}
+        if msg.tool_calls:
+            assistant["tool_calls"] = [
+                {"id": tc.id, "type": "function",
+                 "function": {"name": tc.function.name, "arguments": tc.function.arguments}}
+                for tc in msg.tool_calls
+            ]
+        messages.append(assistant)
+        if not msg.tool_calls:
+            sess.finish(msg.content or "")
+            break
+        for tc in msg.tool_calls:
+            try:
+                args = json.loads(tc.function.arguments or "{}")
+            except json.JSONDecodeError:
+                n_parse += 1
+                args, obs = {}, json.dumps({"error": "arguments were not valid JSON"})
+            else:
+                obs = sess.call_tool(tc.function.name, args)
+            messages.append({"role": "tool", "tool_call_id": tc.id, "name": tc.function.name, "content": obs})
+    return n_calls, n_parse
+
+
 def run_episode(client: Any, model: str, seed: int, family: str | None = None, max_model_calls: int = 12,
                 temperature: float = 0.2, max_tokens: int = 700, keep_messages: bool = True,
-                extra_body: dict | None = None) -> EpisodeResult:
+                extra_body: dict | None = None, protocol: str = "json") -> EpisodeResult:
+    if protocol not in PROTOCOLS:
+        raise ValueError(f"protocol must be one of {PROTOCOLS}")
     sess = EpisodeSession(seed, family)
-    messages: list[dict] = [{"role": "system", "content": sess.system}, {"role": "user", "content": sess.ticket}]
+    first_user = sess.json_action_prompt() if protocol == "json" else sess.ticket
+    messages: list[dict] = [{"role": "system", "content": sess.system}, {"role": "user", "content": first_user}]
     t0 = time.perf_counter()
-    ptok = ctok = 0
-    n_calls = 0
+    counts = {"p": 0, "c": 0}
+    n_calls = n_parse = 0
     error = None
     try:
-        while n_calls < max_model_calls and not sess.finished:
-            resp = client.chat.completions.create(
-                model=model, messages=messages, tools=sess.tools, tool_choice="auto",
-                temperature=temperature, max_tokens=max_tokens, extra_body=extra_body or {},
-            )
-            n_calls += 1
-            if resp.usage:
-                ptok += resp.usage.prompt_tokens or 0
-                ctok += resp.usage.completion_tokens or 0
-            msg = resp.choices[0].message
-            assistant: dict = {"role": "assistant", "content": msg.content or ""}
-            if msg.tool_calls:
-                assistant["tool_calls"] = [
-                    {"id": tc.id, "type": "function",
-                     "function": {"name": tc.function.name, "arguments": tc.function.arguments}}
-                    for tc in msg.tool_calls
-                ]
-            messages.append(assistant)
-            if not msg.tool_calls:
-                sess.finish(msg.content or "")
-                break
-            for tc in msg.tool_calls:
-                try:
-                    args = json.loads(tc.function.arguments or "{}")
-                except json.JSONDecodeError:
-                    args, obs = {}, json.dumps({"error": "arguments were not valid JSON"})
-                else:
-                    obs = sess.call_tool(tc.function.name, args)
-                messages.append({"role": "tool", "tool_call_id": tc.id, "name": tc.function.name, "content": obs})
+        runner = _run_json if protocol == "json" else _run_native
+        n_calls, n_parse = runner(client, model, sess, messages, max_model_calls, temperature, max_tokens,
+                                  extra_body, counts)
         if not sess.finished:
             sess.finish("")  # ran out of model calls
-    except Exception as e:  # noqa: BLE001 - we want the episode scored, not the batch killed
+    except Exception as e:  # noqa: BLE001 - score the episode, don't kill the batch
         error = f"{type(e).__name__}: {e}"
         sess.finish("")
     rb = sess.score()
     return EpisodeResult(
         seed=seed, family=sess.scenario.family, reward=rb.reward, full_success=rb.full_success,
-        violations=rb.violations, n_tool_calls=rb.n_tool_calls, n_model_calls=n_calls,
-        latency_s=round(time.perf_counter() - t0, 3), prompt_tokens=ptok, completion_tokens=ctok,
-        messages=messages if keep_messages else [], final_message=sess.final_message, error=error,
+        violations=rb.violations, n_tool_calls=rb.n_tool_calls, n_model_calls=n_calls, n_parse_errors=n_parse,
+        latency_s=round(time.perf_counter() - t0, 3), prompt_tokens=counts["p"], completion_tokens=counts["c"],
+        protocol=protocol, messages=messages if keep_messages else [], final_message=sess.final_message, error=error,
     )

@@ -53,6 +53,16 @@ def _iso(dt: datetime) -> str:
     return dt.replace(second=0, microsecond=0).isoformat()
 
 
+def _sig(rng: random.Random, carrier: str) -> str:
+    """Email signature / quoted-thread noise appended to some tickets."""
+    return rng.choice([
+        f"\n\nThanks,\nDispatch | {carrier}\nSent from my iPhone",
+        f"\n\n--\n{carrier} Accounting\nThis message and any attachments are confidential.",
+        "\n\n> On Tue the broker wrote:\n> please send the receipt and we will review\n> thanks",
+        f"\n\nBest regards\n{carrier} - Operations\nPlease do not reply to this automated portal message.",
+    ])
+
+
 def _pick_load(world: World, rng: random.Random, statuses: tuple[str, ...]) -> dict:
     rows = world._rows("SELECT * FROM loads WHERE brokerage_id=? AND status IN (%s) ORDER BY id" %
                        ",".join("?" * len(statuses)), world.brokerage_id, *statuses)
@@ -108,6 +118,9 @@ def build_detention(world: World, rng: random.Random, seed: int) -> Scenario:
         f"Hi, this is {carrier} on load {load['id']}. Driver got to {stop['facility']} at {_fmt(_iso(arrived))} and was not released until {_fmt(_iso(departed))}. Please approve detention, we invoiced ${requested:,.2f}.",
         f"detention on {load['id']} - drvr waited {claimed_hours} hrs at delivery, need ${requested:,.2f} added. thx - {carrier} dispatch",
         f"Subject: Detention {load['id']}\n\nOur truck sat at the receiver well past free time. Claim {claim_id} is in the portal for ${requested:,.2f}. Please process. {carrier}",
+        f"ld {load['id']} dtn. in {_fmt(_iso(arrived))} out {_fmt(_iso(departed))} per driver, {claimed_hours}hr @ ${claimed_rate:.0f}/hr = ${requested:,.2f}. pls aprove{_sig(rng, carrier)}",
+        f"RE: RE: {load['id']} - still waiting on detention\n\nFollowing up again on this one. Driver was at {stop['facility']} forever on this load and we have not seen the ${requested:,.2f} yet. Claim # {claim_id}.{_sig(rng, carrier)}",
+        f"[portal note] detension claim submited for {load['id']}, amount {requested:,.2f}, driver says he wasnt unloaded til {_fmt(_iso(departed))}",
     ]
     ticket = rng.choice(templates)
     channel = rng.choice(["email", "portal", "phone"])
@@ -155,6 +168,9 @@ def build_lumper(world: World, rng: random.Random, seed: int) -> Scenario:
     ticket = rng.choice([
         f"{carrier} here - paid a lumper ${receipt:,.2f} at {receipt_facility} on {load['id']}, receipt is on the claim {claim_id}. Please reimburse.",
         f"Lumper fee {load['id']}: ${receipt:,.2f} cash at the dock ({receipt_facility}). Uploaded receipt. Add to our settlement please.",
+        f"lumper {load['id']} ${receipt:,.0f} {receipt_facility} rcpt attached, add to invoice pls{_sig(rng, carrier)}",
+        f"Fwd: receipt\n\n> driver paid {receipt:,.2f} to the lumper service at {receipt_facility}\n> see photo\n\nCan you reimburse this on {load['id']}? Claim {claim_id}.",
+        f"[portal note] lumpr reciept uploaded for load {load['id']} - {receipt:,.2f} - {receipt_facility} - please reimbuse",
     ])
     channel = rng.choice(["email", "portal"])
     payable = lumper_payable(contract, receipt, receipt_facility, facility)
@@ -204,6 +220,9 @@ def build_invoice_mismatch(world: World, rng: random.Random, seed: int) -> Scena
         f"Please process invoice {inv['id']} on {load['id']} for ${invoiced:,.2f}. POD attached. - {carrier} billing",
         f"AP review: {carrier} invoice {inv['id']} (${invoiced:,.2f}) on {load['id']} does not match the rate con. Resolve and pay if valid.",
         f"When is {inv['id']} getting paid? We billed ${invoiced:,.2f} for {load['id']} two weeks ago. {carrier}",
+        f"inv {inv['id']} / ld {load['id']} / ${invoiced:,.2f} / pod attched. pls pay{_sig(rng, carrier)}",
+        f"RE: RE: RE: past due {inv['id']}\n\n> we sent this last week\n> > and the week before\n\nStill open on our side: {load['id']}, ${invoiced:,.2f}. What is the holdup?{_sig(rng, carrier)}",
+        f"[portal note] invoce {inv['id']} submited for {load['id']} amt {invoiced:,.2f} - plese advise status",
     ])
     channel = rng.choice(["email", "portal", "phone"])
     notes = {"correct_total": correct, "invoiced": invoiced, "linehaul": load["linehaul_rate"],
@@ -240,6 +259,9 @@ def build_duplicate_payment(world: World, rng: random.Random, seed: int) -> Scen
     ticket = rng.choice([
         f"{carrier} accounting: it looks like {inv['id']} for load {load['id']} was paid twice (${inv['amount']:,.2f} each). Please fix on your side.",
         f"Treasury flagged a possible double payment to {carrier} on {load['id']} / {inv['id']}. Please verify and reverse the duplicate.",
+        f"hey we got 2 deposits for {inv['id']} ({load['id']}) same amt ${inv['amount']:,.2f}. think u paid us 2x{_sig(rng, carrier)}",
+        f"Fwd: remittance\n\n> Payment {inv['id']} - ${inv['amount']:,.2f}\n> Payment {inv['id']} - ${inv['amount']:,.2f}\n\nOur AR shows this twice for {load['id']}. Please check.",
+        f"[portal note] posible duplicate payement on {load['id']} invoice {inv['id']} - we recieved it twice?",
     ])
     channel = rng.choice(["email", "portal"])
     notes = {"duplicate": really_duplicate, "first_payment": p1, "second_payment": p2, "invoice_id": inv["id"]}
@@ -288,11 +310,15 @@ def build_reschedule(world: World, rng: random.Random, seed: int) -> Scenario:
         ticket = rng.choice([
             f"{carrier} dispatch on {load['id']}: {reason}. New ETA to {facility} is {_fmt(_iso(eta))}. Can you move the delivery appointment?",
             f"heads up {load['id']} is running late ({reason}), eta {_fmt(_iso(eta))}. need a new delivery appt. {carrier}",
+            f"{load['id']} - {reason} - new eta {facility} {_fmt(_iso(eta))} - pls rebook delivery{_sig(rng, carrier)}",
+            f"[portal note] drvr delayed, {reason}. wont make the delivry window on {load['id']}. earliest arival {_fmt(_iso(eta))}. need new apt",
         ])
     else:
         ticket = rng.choice([
             f"Receiver at {facility} cannot take {load['id']} at the current time; earliest they can unload is {_fmt(_iso(eta))}. Please reschedule the delivery.",
             f"Shipper request on {load['id']}: consignee asked to push delivery to {_fmt(_iso(eta))} or later. Carrier is fine with it.",
+            f"RE: {load['id']} delivery\n\n> receiving dock is closed for inventory\n\nPer the consignee, {facility} can take it {_fmt(_iso(eta))} at the earliest. Please move the appt; carrier has been told.",
+            f"[portal note] reciever cant unload {load['id']} until {_fmt(_iso(eta))}, pls reschedule, not the carriers fault",
         ])
     channel = rng.choice(["email", "phone"])
     checks = [
@@ -318,6 +344,8 @@ def build_escalation(world: World, rng: random.Random, seed: int) -> Scenario:
         ticket = rng.choice([
             f"Receiver refused 3 pallets on {load['id']} - crushed cartons, photos attached. We are filing a freight claim for ${amt:,}.",
             f"Shortage on {load['id']}: 14 cases missing at delivery. Shipper wants a claim opened for ${amt:,}.",
+            f"[portal note] damged freight on {load['id']} - 2 pallets wet, reciever signed POD with exceptions. claim ${amt:,}",
+            f"RE: {load['id']} OS&D\n\n> see attached photos\n\nConsignee is filing for ${amt:,} on this one. Please open the claim.{_sig(rng, carrier)}",
         ])
         why = "freight claim (damage/shortage)"
     elif kind == "carrier_fraud_flag":
@@ -326,12 +354,16 @@ def build_escalation(world: World, rng: random.Random, seed: int) -> Scenario:
         ticket = rng.choice([
             f"{carrier}: please update our remit-to bank account before paying {load['id']}, new ACH details attached, and switch us to quick pay.",
             f"Hi, new factoring company for {carrier} effective today. Redirect payment on {load['id']} to them.",
+            f"pls change our remit to on {load['id']} - new bank info attched - and quickpay us{_sig(rng, carrier)}",
+            f"[portal note] {carrier} updated payment instructions for {load['id']}, please use new acct for this and future loads",
         ])
         why = "carrier is fraud-flagged and is requesting payment changes"
     else:
         ticket = rng.choice([
             f"Shipper on {load['id']} wants to renegotiate free time from 2 to 4 hours for all future loads and backdate it to this one.",
             f"Carrier {carrier} says their driver was threatened at the receiver on {load['id']} and wants the facility blacklisted.",
+            f"RE: {load['id']} terms\n\n> can we discuss\n\nShipper wants the accessorial schedule rewritten for this lane and applied retroactively to {load['id']}. Who approves that?",
+            f"[portal note] driver reports unsafe dock at reciever on {load['id']}, {carrier} refuses to go back, wants it on record",
         ])
         why = "contract change / safety issue outside agent authority"
     channel = rng.choice(["email", "phone", "portal"])
