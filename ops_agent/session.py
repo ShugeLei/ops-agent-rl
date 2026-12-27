@@ -21,6 +21,8 @@ class EpisodeSession:
         self.max_tool_calls = max_tool_calls
         self.finished = False
         self.final_message: str | None = None
+        self.n_replies = 0                 # assistant replies seen by step_json
+        self.last_parse_error = False      # set by step_json for the loop's parse-error count
 
     # ---- prompts -------------------------------------------------------------------
     @property
@@ -41,7 +43,8 @@ class EpisodeSession:
         return (
             f"{self.ticket}\n\nAvailable tools:\n{tools_as_text()}\n\n"
             'Reply with exactly one JSON object per turn: {"tool": "<name>", "args": {...}} to call a tool, '
-            'or {"final": "<message to the requester>"} when finished.'
+            'or {"final": "<message to the requester>"} when finished.\n'
+            'Example of the last turn: {"final": "Approved detention of $120.00 on LD-123004 and rebilled the shipper."}'
         )
 
     # ---- stepping ------------------------------------------------------------------
@@ -87,9 +90,21 @@ class EpisodeSession:
         return None
 
     def step_json(self, reply: str) -> tuple[str | None, bool]:
-        """Parse a JSON action reply. Returns (observation, done)."""
+        """Parse a JSON action reply. Returns (observation, done).
+
+        A reply with no JSON object at all is a parse error on the first turn (the model
+        has not acted yet), but after that it is read as the final message to the
+        requester: models that finish with prose instead of {"final": ...} end the episode
+        normally and are scored on the state they left behind.
+        """
+        self.n_replies += 1
+        self.last_parse_error = False
         action = self.extract_action(reply)
         if action is None:
+            if self.n_replies > 1 and (reply or "").strip():
+                self.finish((reply or "").strip())
+                return None, True
+            self.last_parse_error = True
             return json.dumps({"error": "reply must contain a single JSON object: "
                                         '{"tool": name, "args": {...}} or {"final": "..."}'}), False
         if "final" in action:

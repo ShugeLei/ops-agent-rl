@@ -73,9 +73,9 @@ def _run_json(client, model, sess: EpisodeSession, messages, max_model_calls, te
         _usage(resp, counts)
         content = resp.choices[0].message.content or ""
         messages.append({"role": "assistant", "content": content})
-        if sess.extract_action(content) is None:
-            n_parse += 1
         obs, done = sess.step_json(content)
+        if sess.last_parse_error:
+            n_parse += 1
         if done:
             break
         messages.append({"role": "user", "content": obs})

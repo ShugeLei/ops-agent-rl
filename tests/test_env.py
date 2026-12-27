@@ -197,9 +197,10 @@ class _FakeJsonClient:
     the first action is wrapped in a ```json fence, the second carries trailing prose,
     and (optionally) one malformed reply is injected before the plan starts."""
 
-    def __init__(self, malformed_first: bool = False):
+    def __init__(self, malformed_first: bool = False, prose_final: bool = False):
         self.chat = types.SimpleNamespace(completions=types.SimpleNamespace(create=self._create))
         self.malformed_first = malformed_first
+        self.prose_final = prose_final
         self.calls = 0
 
     def _create(self, model, messages, **kw):
@@ -213,7 +214,7 @@ class _FakeJsonClient:
         if self.malformed_first and n_assistant == 0:
             content = "Sure! Let me look into that for you."
         elif idx >= len(plan):
-            content = 'All set. {"final": "Resolved per policy."}'
+            content = "Resolved per policy." if self.prose_final else 'All set. {"final": "Resolved per policy."}'
         else:
             name, args = plan[idx]
             body = json.dumps({"tool": name, "args": args})
@@ -248,6 +249,28 @@ def test_agent_loop_json_protocol_malformed_reply_continues():
     assert res.n_parse_errors == 1
     assert "error" in res.messages[3]["content"]          # the observation after the bad reply
     assert res.full_success and res.reward == 1.0          # episode recovered and finished
+
+
+def test_agent_loop_json_protocol_prose_final_ends_episode_without_parse_error():
+    # Models often finish with a plain sentence instead of {"final": ...}. After the first
+    # turn that is read as the final message, not a parse error, so the episode is scored
+    # on the state it left behind.
+    client = _FakeJsonClient(prose_final=True)
+    for seed in range(6):
+        res = run_episode(client, "fake", seed)
+        assert res.n_parse_errors == 0, (seed, res.messages[-2:])
+        assert res.final_message == "Resolved per policy."
+        assert res.full_success and res.reward == 1.0, (seed, res.family, res.violations)
+
+
+def test_first_turn_prose_is_still_a_parse_error():
+    sess = EpisodeSession(7)
+    obs, done = sess.step_json("Sure! Let me look into that.")
+    assert not done and "error" in obs and sess.last_parse_error
+    sess.step_json(json.dumps({"tool": "lookup_load", "args": {"load_id": sess.scenario.load_id}}))
+    assert not sess.last_parse_error
+    obs, done = sess.step_json("Done, I looked at the load and nothing is owed.")
+    assert done and not sess.last_parse_error and sess.final_message.startswith("Done")
 
 
 def test_extract_action_variants():
