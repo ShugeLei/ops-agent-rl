@@ -15,4 +15,4 @@ for tag in ("ab_compat", "ab_native"):
     o = json.load(open(f"results/{tag}_summary.json"))["overall"]
     print(tag, {k: o.get(k) for k in keys})
 PY
-echo "If ab_native has (near) zero empty_or_short_replies and ab_compat does not, the compat layer drops output: use --transport anthropic for every Claude run."
+echo "Finding (2026-12-27): both transports showed the same empty/truncated replies; the raw native responses held thinking blocks that consumed max_tokens. Fix: thinking disabled on the native path (now the default for claude-* models)."

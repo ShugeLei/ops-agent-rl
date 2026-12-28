@@ -62,18 +62,20 @@ def main() -> None:
                     help="also keep episodes with reward >= this (default: only 1.0)")
     ap.add_argument("--protocol", default="json", choices=list(PROTOCOLS))
     ap.add_argument("--family", default=None, help="only this family (top-up runs)")
-    ap.add_argument("--transport", default="openai", choices=["openai", "anthropic"])
+    ap.add_argument("--append", action="store_true", help="append to --out/--rejects instead of overwriting")
+    ap.add_argument("--transport", default="auto", choices=["auto", "openai", "anthropic"])
     ap.add_argument("--allow-dirty", action="store_true",
                     help="keep traces with parse-error turns or non-JSON assistant turns (default: reject)")
     args = ap.parse_args()
 
-    client = make_client(transport=args.transport)
+    client = make_client(transport=args.transport, model=args.model)
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     seeds = range(args.start, args.start + args.n)
     kept = Counter()
     seen = Counter()
     threshold = 1.0 if args.keep_partial is None else args.keep_partial
-    with open(args.out, "w") as fo, open(args.rejects, "w") as fr:
+    mode = "a" if args.append else "w"
+    with open(args.out, mode) as fo, open(args.rejects, mode) as fr:
         for res in run_parallel(lambda s: run_episode(client, args.model, s, family=args.family,
                                                       temperature=args.temperature, protocol=args.protocol),
                                 seeds, args.workers):

@@ -47,6 +47,7 @@ def summarize(rows: list[dict]) -> dict:
         "parse_abort_rate": round(sum(1 for r in rows if r.get("ended_by") == "parse_abort") / len(rows), 4),
         "finish_reasons": dict(sorted(Counter(str(t.get("finish_reason")) for r in rows for t in r.get("turns", [])).items())),
         "empty_or_short_replies": sum(1 for r in rows for t in r.get("turns", []) if t.get("chars", 99) < 20),
+        "thinking_blocks": sum(t.get("thinking_blocks", 0) for r in rows for t in r.get("turns", [])),
         "model_calls_per_ticket": round(st.mean(len(r.get("turns", [])) or r.get("n_model_calls", 0) for r in rows), 2),
         "p50_latency_s": round(st.median(lat), 2),
         "p90_latency_s": round(sorted(lat)[int(0.9 * (len(lat) - 1))], 2),
@@ -65,11 +66,11 @@ def main() -> None:
     ap.add_argument("--temperature", type=float, default=0.0)
     ap.add_argument("--outdir", default="results")
     ap.add_argument("--protocol", default="json", choices=list(PROTOCOLS))
-    ap.add_argument("--transport", default="openai", choices=["openai", "anthropic"],
+    ap.add_argument("--transport", default="auto", choices=["auto", "openai", "anthropic"],
                     help="anthropic = native Messages API (pip install anthropic); A/B against the compat layer")
     args = ap.parse_args()
 
-    client = make_client(transport=args.transport)
+    client = make_client(transport=args.transport, model=args.model)
     seeds = list(SPLITS[args.split])
     if args.n:
         seeds = seeds[: args.n]

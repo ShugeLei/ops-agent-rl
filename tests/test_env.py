@@ -637,3 +637,55 @@ def test_all_turns_pure_json_filter():
     for bad in ['_placeholder {"tool": "a", "args": {}}', '{"tool": "a", "args": {}} thanks', '{"tool": "resolve_acc',
                 '', 'Done. {"final": "Done."}']:
         assert not all_turns_pure_json(ok[:1] + [{"role": "assistant", "content": bad}]), bad
+
+
+class _FakeNativeClient:
+    """Mimics anthropic.Anthropic().messages.create: replays the oracle plan as text blocks,
+    records the kwargs it was called with, and returns a thinking block alongside the text."""
+
+    def __init__(self):
+        self.messages = types.SimpleNamespace(create=self._create)
+        self.kwargs = []
+
+    def _create(self, model, system, messages, max_tokens, **kw):
+        self.kwargs.append(kw)
+        assert system and all(m["role"] in ("user", "assistant") for m in messages)
+        load_id = messages[0]["content"].split("Load ")[1].split("\n")[0]
+        seed = int(load_id.split("-")[1][:3])
+        plan = _oracle_plan(seed)
+        idx = sum(1 for m in messages if m["role"] == "assistant")
+        text = json.dumps({"tool": plan[idx][0], "args": plan[idx][1]}) if idx < len(plan) else '{"final": "Resolved per policy."}'
+        blocks = [types.SimpleNamespace(type="thinking", thinking=""), types.SimpleNamespace(type="text", text=text)]
+        usage = types.SimpleNamespace(input_tokens=100, output_tokens=30)
+        return types.SimpleNamespace(content=blocks, stop_reason="end_turn", usage=usage,
+                                     model_dump=lambda: {"content": [{"type": "text", "text": text}], "stop_reason": "end_turn"})
+
+
+def test_native_transport_disables_thinking_and_joins_text_blocks():
+    client = _FakeNativeClient()
+    res = run_episode(client, "claude-haiku-5-5", 3)
+    assert res.full_success and res.ended_by == "final" and res.n_parse_errors == 0
+    assert all(kw == {"thinking": {"type": "disabled"}} for kw in client.kwargs), client.kwargs[0]
+    assert res.turns[0]["finish_reason"] == "end_turn" and res.turns[0]["thinking_blocks"] == 1
+    client2 = _FakeNativeClient()
+    run_episode(client2, "claude-sonnet-5-5", 4)
+    assert client2.kwargs[0] == {"thinking": {"type": "between_tools"}}
+    client3 = _FakeNativeClient()
+    run_episode(client3, "qwen3-8b", 5, temperature=0.2)
+    assert client3.kwargs[0] == {"temperature": 0.2}
+
+
+def test_make_client_auto_transport_picks_native_for_claude(monkeypatch):
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from scripts import common
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key-not-real")
+    monkeypatch.delenv("OPENAI_BASE_URL", raising=False)
+    seen = {}
+    monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(Anthropic=lambda api_key: seen.setdefault("native", True)))
+    monkeypatch.setitem(sys.modules, "openai", types.SimpleNamespace(OpenAI=lambda base_url, api_key: seen.setdefault("openai", base_url)))
+    common.make_client(model="claude-haiku-5-5")
+    assert seen == {"native": True}
+    common.make_client(model="qwen3-8b")
+    assert seen["openai"] == common.ANTHROPIC_OPENAI_COMPAT_URL   # key set, non-claude model -> compat endpoint

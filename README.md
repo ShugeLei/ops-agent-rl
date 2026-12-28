@@ -184,6 +184,14 @@ harness ended those episodes and 89 failed — 86 % of its failures — which ma
 (0.485) look weaker than Haiku (0.82). Those numbers are not a capability baseline and were
 discarded.
 
+Thinking: Claude 5.x models think by default (adaptive thinking). In this harness every
+turn is one short JSON action with a small `max_tokens`, so up-front thinking consumed the
+whole budget — Haiku 5.5 returned empty or truncated text with `stop_reason = max_tokens`
+on 14 of 16 anomalous turns, and the OpenAI-compatible layer drops thinking blocks, so the
+tokens were invisible there. Claude models therefore run on the native Messages API by
+default (`--transport auto`) with thinking turned off (`disabled` for Haiku 5.5 / Opus 5,
+`between_tools` for Sonnet 5.5, which rejects `disabled`), and `max_tokens` is 1024.
+
 Diagnostics: every result records per-call `turns` (finish_reason, completion tokens,
 visible characters, parse error) and `anomalies` (the raw API response for any empty, short
 or unparseable reply), and the summary adds a `finish_reasons` histogram and

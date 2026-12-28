@@ -64,6 +64,19 @@ def _sampling(model: str, temperature) -> dict:
     return {"temperature": temperature}
 
 
+def _thinking(model: str) -> dict:
+    """Claude 5.x models think by default (adaptive). In this harness every turn is one short
+    JSON action and max_tokens is small, so up-front thinking eats the whole budget: Haiku 5.5
+    returned empty or truncated text with stop_reason=max_tokens on 14/16 anomalous turns.
+    Haiku 5.5 / Opus 5 accept thinking=disabled; Sonnet 5.5 rejects it and takes
+    between_tools (no up-front thinking). Other models: leave the field out."""
+    if model.startswith("claude-haiku-5-5") or model.startswith("claude-opus-5"):
+        return {"thinking": {"type": "disabled"}}
+    if model.startswith("claude-sonnet-5-5"):
+        return {"thinking": {"type": "between_tools"}}
+    return {}
+
+
 def _complete(client, model, messages, temperature, max_tokens, extra_body) -> tuple[str, str | None, dict, dict]:
     """One model call over either transport. Returns (content, finish_reason, usage, raw).
 
@@ -84,10 +97,11 @@ def _complete(client, model, messages, temperature, max_tokens, extra_body) -> t
         return choice.message.content or "", getattr(choice, "finish_reason", None), u, raw
     system = "".join(m["content"] for m in messages if m["role"] == "system")
     convo = [{"role": m["role"], "content": m["content"]} for m in messages if m["role"] != "system"]
-    kw = _sampling(model, temperature)
+    kw = {**_sampling(model, temperature), **_thinking(model)}
     resp = client.messages.create(model=model, system=system, messages=convo, max_tokens=max_tokens, **kw)
     content = "".join(getattr(b, "text", "") for b in resp.content if getattr(b, "type", "") == "text")
-    u = {"p": resp.usage.input_tokens, "c": resp.usage.output_tokens}
+    u = {"p": resp.usage.input_tokens, "c": resp.usage.output_tokens,
+         "thinking_blocks": sum(1 for b in resp.content if getattr(b, "type", "") == "thinking")}
     raw = resp.model_dump() if hasattr(resp, "model_dump") else {"repr": repr(resp)}
     return content, resp.stop_reason, u, raw
 
@@ -105,7 +119,7 @@ def _run_json(client, model, sess: EpisodeSession, messages, max_model_calls, te
         if sess.last_parse_error:
             n_parse += 1
         turns.append({"finish_reason": finish_reason, "completion_tokens": u["c"], "chars": len(content),
-                      "parse_error": sess.last_parse_error})
+                      "parse_error": sess.last_parse_error, "thinking_blocks": u.get("thinking_blocks", 0)})
         if sess.last_parse_error or len(content.strip()) < 20:
             anomalies.append({"turn": n_calls, "finish_reason": finish_reason, "raw": raw})
         if done:
@@ -149,7 +163,7 @@ def _run_native(client, model, sess: EpisodeSession, messages, max_model_calls, 
 
 
 def run_episode(client: Any, model: str, seed: int, family: str | None = None, max_model_calls: int = 20,
-                temperature: float = 0.2, max_tokens: int = 700, keep_messages: bool = True,
+                temperature: float = 0.2, max_tokens: int = 1024, keep_messages: bool = True,
                 extra_body: dict | None = None, protocol: str = "json") -> EpisodeResult:
     if protocol not in PROTOCOLS:
         raise ValueError(f"protocol must be one of {PROTOCOLS}")
