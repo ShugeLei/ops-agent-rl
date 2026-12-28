@@ -84,7 +84,7 @@ def _complete(client, model, messages, temperature, max_tokens, extra_body) -> t
         return choice.message.content or "", getattr(choice, "finish_reason", None), u, raw
     system = "".join(m["content"] for m in messages if m["role"] == "system")
     convo = [{"role": m["role"], "content": m["content"]} for m in messages if m["role"] != "system"]
-    kw = {} if temperature is None else {"temperature": temperature}
+    kw = _sampling(model, temperature)
     resp = client.messages.create(model=model, system=system, messages=convo, max_tokens=max_tokens, **kw)
     content = "".join(getattr(b, "text", "") for b in resp.content if getattr(b, "type", "") == "text")
     u = {"p": resp.usage.input_tokens, "c": resp.usage.output_tokens}
