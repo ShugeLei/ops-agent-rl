@@ -21,6 +21,8 @@ if [[ "${REBUILD:-0}" == "1" ]]; then
   python scripts/filter_sft.py data/sft_raw.jsonl --mode json_only --strip --out data/sft_json_only.jsonl
   python scripts/gate.py teacher data/sft_reasoning.jsonl --min-per-family 100 --min-total 600
   python scripts/gate.py teacher data/sft_json_only.jsonl --min-per-family 100 --min-total 600
+  python scripts/filter_sft.py data/sft_reasoning.jsonl --mode reasoning --out /tmp/chk1.jsonl --strict
+  python scripts/filter_sft.py data/sft_json_only.jsonl --mode json_only --out /tmp/chk2.jsonl --strict
   find . -maxdepth 1 -name '*:*' | grep -q . && { echo "refusing to commit: stray ':' file in repo root"; exit 1; }
   git checkout -B "$BRANCH"
   git add -f data/sft_raw.jsonl data/sft_reasoning.jsonl data/sft_json_only.jsonl

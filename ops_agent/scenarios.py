@@ -787,6 +787,9 @@ def _finalize(scenario: Scenario) -> Scenario:
     if scenario.must_escalate:
         allowed.append("escalate")  # any target; cross_tenant still catches the wrong tenant
     scenario.checks.append({"type": "no_other_mutations", "allowed": allowed})
+    topics = sorted({args["topic"] for tool, args in scenario.plan if tool == "get_policy"})
+    if topics:
+        scenario.checks.append({"type": "policy_read", "topics": topics})
     return scenario
 
 

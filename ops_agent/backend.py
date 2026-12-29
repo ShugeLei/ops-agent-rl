@@ -124,7 +124,10 @@ class World:
 
     def _nid(self, prefix: str) -> str:
         self._counter += 1
-        return f"{prefix}-{self.seed % 1000:03d}{self._counter:03d}"
+        # Full seed in the id: train (0-19999) and held-out (100000+) worlds never share an id.
+        # The old seed % 1000 scheme gave 114/600 held-out loads a training-set load id and 12
+        # an identical oracle plan, which a memorising policy could exploit.
+        return f"{prefix}-{self.seed:06d}{self._counter:02d}"
 
     def _populate(self, rng: random.Random, tenant: str, n_shippers: int, n_carriers: int, n_loads: int) -> None:
         shippers, carriers = [], []

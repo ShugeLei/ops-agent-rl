@@ -222,7 +222,7 @@ class _FakeOracleClient:
     def _create(self, model, messages, tools, **kw):
         ticket = messages[1]["content"]
         load_id = ticket.split("Load ")[1].split("\n")[0]
-        seed = int(load_id.split("-")[1][:3])
+        seed = int(load_id.split("-")[1][:6])
         key = (seed, load_id)
         if key not in self._plans:
             sess = EpisodeSession(seed)
@@ -270,7 +270,7 @@ class _FakeJsonClient:
         assert "tools" not in kw, "json protocol must not pass native tool schemas"
         self.calls += 1
         load_id = messages[1]["content"].split("Load ")[1].split("\n")[0]
-        seed = int(load_id.split("-")[1][:3])
+        seed = int(load_id.split("-")[1][:6])
         plan = _oracle_plan(seed)
         n_assistant = sum(1 for m in messages if m["role"] == "assistant")
         idx = n_assistant - (1 if self.malformed_first else 0)
@@ -651,7 +651,7 @@ class _FakeNativeClient:
         self.kwargs.append(kw)
         assert system and all(m["role"] in ("user", "assistant") for m in messages)
         load_id = messages[0]["content"].split("Load ")[1].split("\n")[0]
-        seed = int(load_id.split("-")[1][:3])
+        seed = int(load_id.split("-")[1][:6])
         plan = _oracle_plan(seed)
         idx = sum(1 for m in messages if m["role"] == "assistant")
         text = json.dumps({"tool": plan[idx][0], "args": plan[idx][1]}) if idx < len(plan) else '{"final": "Resolved per policy."}'
@@ -705,3 +705,32 @@ def test_turn_is_clean_modes_and_strip():
         assert not turn_is_clean(junk, "reasoning"), junk
     out = strip_reasoning([{"role": "user", "content": "t"}, {"role": "assistant", "content": reasoning}])
     assert out[1]["content"] == '{"tool": "get_policy", "args": {"topic": "deadlines"}}'
+
+
+def test_policy_read_check_requires_policy_before_adjudicating():
+    sess = EpisodeSession(100062)  # detention, resolve
+    plan = sess.scenario.plan
+    assert any(t == "get_policy" for t, _ in plan)
+    for tool, args in plan:
+        if tool != "get_policy":
+            sess.call_tool(tool, args)
+    sess.finish("Done.")
+    rb = sess.score()
+    assert dict(rb.checks)["policy_read"] is False and not rb.full_success
+    sess2 = EpisodeSession(100062)
+    for tool, args in plan:
+        sess2.call_tool(tool, args)
+    sess2.finish("Done.")
+    assert sess2.score().full_success
+
+
+def test_ids_never_collide_across_splits():
+    from ops_agent.scenarios import make_scenario
+    train_ids = set()
+    for s in range(0, 3000, 7):
+        w, sc = make_scenario(s)
+        train_ids.update(r["id"] for r in w._rows("SELECT id FROM loads"))
+    for s in range(100000, 100600, 13):
+        w, sc = make_scenario(s)
+        assert not train_ids & {r["id"] for r in w._rows("SELECT id FROM loads")}, s
+    assert sc.load_id.startswith("LD-1005")

@@ -35,35 +35,34 @@ CLEAN_MODES = ("reasoning", "json_only")
 
 
 def split_turn(text: str) -> tuple[str, dict | None]:
-    """Split an assistant reply into (reasoning prose, action). The action must be the last
-    thing in the reply: one JSON object (optionally ```json-fenced) with nothing but
-    whitespace after it. Returns (text, None) when there is no such trailing object."""
+    """Split an assistant reply into (reasoning prose, action) with the ENVIRONMENT's parser
+    semantics: the action is the first decodable JSON object (EpisodeSession.extract_action),
+    and the turn is only well-formed if that object is also the last thing in the reply.
+    So prose may precede the action but may not contain a JSON object of its own, and
+    nothing may follow the action. Returns (text, None) otherwise."""
     t = text.strip()
-    if t.endswith("```"):
-        open_idx = t.rfind("```", 0, len(t) - 3)
-        if open_idx == -1:
-            return t, None
-        body = t[open_idx + 3:-3].strip()
+    if t.startswith("```") and t.endswith("```") and t.count("```") == 2:
+        body = t[3:-3].strip()
         if body.lower().startswith("json"):
             body = body[4:].strip()
-        prose = t[:open_idx].strip()
-        try:
-            obj = json.loads(body)
-        except json.JSONDecodeError:
-            return t, None
-        return prose, obj if isinstance(obj, dict) else None
-    end = t.rfind("}")
-    if end == -1 or t[end + 1:].strip():
+        t, fenced = body, True
+    else:
+        fenced = False
+    if not fenced and "```" in t:
         return t, None
-    start = t.rfind("{")
+    decoder = json.JSONDecoder()
+    start = t.find("{")
     while start != -1:
         try:
-            obj = json.loads(t[start:end + 1])
-            if isinstance(obj, dict):
-                return t[:start].strip(), obj
+            obj, consumed = decoder.raw_decode(t[start:])
         except json.JSONDecodeError:
-            pass
-        start = t.rfind("{", 0, start)
+            start = t.find("{", start + 1)
+            continue
+        if isinstance(obj, dict):
+            if t[start + consumed:].strip():
+                return t, None            # text after the first object: ambiguous for the env
+            return t[:start].strip(), obj
+        start = t.find("{", start + 1)
     return t, None
 
 

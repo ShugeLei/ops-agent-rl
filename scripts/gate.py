@@ -82,8 +82,13 @@ def sample(path: str, n: int, seed: int) -> None:
     picks = rng.sample(rows, min(n, len(rows)))
     for r in picks:
         print("=" * 78)
-        print(f"seed={r['seed']} family={r['family']} reward={r['reward']} full={r['full_success']} "
-              f"violations={r['violations']} tool_calls={r['n_tool_calls']}")
+        if "meta" in r:   # SFT trace format (gen_teacher_traces.py)
+            m = r["meta"]
+            print(f"seed={m['seed']} family={m['family']} reward={m['reward']} ended_by={m.get('ended_by')} "
+                  f"violations={m.get('violations')} tool_calls={m.get('n_tool_calls')} clean_mode={m.get('clean_mode')}")
+        else:
+            print(f"seed={r['seed']} family={r['family']} reward={r['reward']} full={r['full_success']} "
+                  f"violations={r['violations']} tool_calls={r['n_tool_calls']}")
         for m in r["messages"]:
             if m["role"] == "system":
                 continue

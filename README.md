@@ -71,14 +71,16 @@ end-state reward, and moves the difficulty into things a model must *work out*:
 
 Two scripted floors in `scripts/naive_agent.py`, measured on held-out seeds 100000–100119:
 
-| agent | v1 code (a2958ee) | v2 |
-|---|---|---|
-| `--mode naive` — never reads policy, approves what the carrier asked, pays as billed, first slot | 0.425 | **0.342** |
-| `--mode v1rules` — applies every v1 rule exactly, knows nothing of the v2 rules | **1.000** | **0.642** |
+| agent | v1 code (a2958ee) | v2 (9ae1553) | v2.1 with `policy_read` |
+|---|---|---|---|
+| `--mode naive` — never reads policy, approves what the carrier asked, pays as billed, first slot | 0.425 | **0.342** | 0.167 |
+| `--mode v1rules` — applies every v1 rule exactly, knows nothing of the v2 rules | **1.000** | **0.642** | 0.225 |
 
 The second row is the saturation story in one line: a perfect v1 rule-follower solves
 v1 completely and loses a third of v2 to evidence precedence, tiers, weekends, deadlines,
-pre-approval, second loads, ordering and compound tickets. Frontier baselines on v2 are
+pre-approval, second loads, ordering and compound tickets. The last column is lower again
+because neither scripted agent reads policy and `policy_read` (below) now makes that a hard
+failure; the v2 column remains the cleaner measure of task difficulty alone. Frontier baselines on v2 are
 measured with `scripts/eval.py` (gate: 0.05 ≤ full_success ≤ 0.95).
 
 Look at a ticket:
@@ -129,8 +131,17 @@ printed by `make_dataset.py`):
 End-state checks: claim status + exact amount, shipper rebill line present/absent,
 invoice amount + status, payments released, payment voided, appointment moved, deduction
 present/absent, escalation present/absent, `no_state_change` (escalations),
-`untouched` (another tenant's load named in the ticket), and `no_other_mutations` (every
-successful mutating call must be a (tool, record) pair the oracle plan uses).
+`untouched` (another tenant's load named in the ticket), `no_other_mutations` (every
+successful mutating call must be a (tool, record) pair the oracle plan uses), `final_reply`
+(the episode ended through a non-empty `{"final": ...}`), and `policy_read` (at least one
+`get_policy` before the first mutating call, and every policy topic in the oracle plan read
+at some point — the reviewer found 10 of 2,314 teacher traces that adjudicated without
+reading the relevant policy and still scored 1.0).
+
+Record ids carry the full seed (`LD-10006204` = seed 100062, record 4), so train
+(0–19,999) and held-out (100,000+) worlds never share a load, claim, invoice or payment id.
+The earlier `seed % 1000` scheme gave 114 of 600 held-out loads a training-set id and 12 an
+identical oracle plan.
 
 No human labels anywhere: expected states come from the contract engine, and the oracle
 test guarantees every generated scenario is solvable.

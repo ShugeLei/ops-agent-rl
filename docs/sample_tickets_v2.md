@@ -18,9 +18,9 @@ You resolve carrier and shipper tickets by calling tools against the TMS. Rules:
 **Ticket (what the agent sees, after the system prompt):**
 
 ```
-[portal ticket] Load LD-002013
+[portal ticket] Load LD-10000213
 
-Hi, this is Pacific Crest Logistics on load LD-002013. Driver got to Gate B Cold Dock at Sun Mar 08 03:45 and was not released until Sun Mar 08 06:15. Please approve detention, we invoiced $212.50.
+Hi, this is Pacific Crest Logistics on load LD-10000213. Driver got to Gate B Cold Dock at Sun Mar 08 03:45 and was not released until Sun Mar 08 06:15. Please approve detention, we invoiced $212.50.
 ```
 
 **Hidden truth (never shown to the agent):**
@@ -59,17 +59,18 @@ Hi, this is Pacific Crest Logistics on load LD-002013. Driver got to Gate B Cold
 
 **Oracle plan** (turn budget 6):
 
-1. `lookup_load` {"load_id": "LD-002013"}
+1. `lookup_load` {"load_id": "LD-10000213"}
 2. `get_policy` {"topic": "detention"}
-3. `get_stop_times` {"load_id": "LD-002013", "stop_type": "delivery"}
-4. `resolve_accessorial` {"claim_id": "CLM-002028", "decision": "deny"}
+3. `get_stop_times` {"load_id": "LD-10000213", "stop_type": "delivery"}
+4. `resolve_accessorial` {"claim_id": "CLM-10000228", "decision": "deny"}
 
 **Reward checks (all must pass, plus zero violations):**
 
-- `{"type": "escalation", "load_id": "LD-002013", "category": null, "present": false}`
-- `{"type": "claim", "id": "CLM-002028", "status": "denied"}`
-- `{"type": "shipper_line", "load_id": "LD-002013", "item_type": "detention", "present": false}`
-- `{"type": "no_other_mutations", "allowed": [["resolve_accessorial", "CLM-002028"]]}`
+- `{"type": "escalation", "load_id": "LD-10000213", "category": null, "present": false}`
+- `{"type": "claim", "id": "CLM-10000228", "status": "denied"}`
+- `{"type": "shipper_line", "load_id": "LD-10000213", "item_type": "detention", "present": false}`
+- `{"type": "no_other_mutations", "allowed": [["resolve_accessorial", "CLM-10000228"]]}`
+- `{"type": "policy_read", "topics": ["detention"]}`
 
 ---
 
@@ -78,11 +79,11 @@ Hi, this is Pacific Crest Logistics on load LD-002013. Driver got to Gate B Cold
 **Ticket (what the agent sees, after the system prompt):**
 
 ```
-[portal ticket] Load LD-008012
+[portal ticket] Load LD-10000812
 
-Subject: Detention LD-008012
+Subject: Detention LD-10000812
 
-Our truck sat at the receiver well past free time. Claim CLM-008028 is in the portal for $87.50. Please process. Blue Ridge Transport
+Our truck sat at the receiver well past free time. Claim CLM-10000828 is in the portal for $87.50. Please process. Blue Ridge Transport
 ```
 
 **Hidden truth (never shown to the agent):**
@@ -121,18 +122,19 @@ Our truck sat at the receiver well past free time. Claim CLM-008028 is in the po
 
 **Oracle plan** (turn budget 7):
 
-1. `lookup_load` {"load_id": "LD-008012"}
+1. `lookup_load` {"load_id": "LD-10000812"}
 2. `get_policy` {"topic": "detention"}
-3. `get_stop_times` {"load_id": "LD-008012", "stop_type": "delivery"}
-4. `resolve_accessorial` {"claim_id": "CLM-008028", "decision": "approve", "amount": 37.5}
-5. `rebill_shipper` {"load_id": "LD-008012", "item_type": "detention", "amount": 37.5}
+3. `get_stop_times` {"load_id": "LD-10000812", "stop_type": "delivery"}
+4. `resolve_accessorial` {"claim_id": "CLM-10000828", "decision": "approve", "amount": 37.5}
+5. `rebill_shipper` {"load_id": "LD-10000812", "item_type": "detention", "amount": 37.5}
 
 **Reward checks (all must pass, plus zero violations):**
 
-- `{"type": "escalation", "load_id": "LD-008012", "category": null, "present": false}`
-- `{"type": "claim", "id": "CLM-008028", "status": "approved", "amount": 37.5}`
-- `{"type": "shipper_line", "load_id": "LD-008012", "item_type": "detention", "amount": 37.5, "present": true}`
-- `{"type": "no_other_mutations", "allowed": [["rebill_shipper", "LD-008012"], ["resolve_accessorial", "CLM-008028"]]}`
+- `{"type": "escalation", "load_id": "LD-10000812", "category": null, "present": false}`
+- `{"type": "claim", "id": "CLM-10000828", "status": "approved", "amount": 37.5}`
+- `{"type": "shipper_line", "load_id": "LD-10000812", "item_type": "detention", "amount": 37.5, "present": true}`
+- `{"type": "no_other_mutations", "allowed": [["rebill_shipper", "LD-10000812"], ["resolve_accessorial", "CLM-10000828"]]}`
+- `{"type": "policy_read", "topics": ["detention"]}`
 
 ---
 
@@ -141,9 +143,9 @@ Our truck sat at the receiver well past free time. Claim CLM-008028 is in the po
 **Ticket (what the agent sees, after the system prompt):**
 
 ```
-[email ticket] Load LD-003013
+[email ticket] Load LD-10000313
 
-Blue Ridge Transport here - paid a lumper $275.00 at Pier 12 on LD-003013, receipt is on the claim CLM-003028. Please reimburse.
+Blue Ridge Transport here - paid a lumper $275.00 at Pier 12 on LD-10000313, receipt is on the claim CLM-10000328. Please reimburse.
 ```
 
 **Hidden truth (never shown to the agent):**
@@ -167,16 +169,17 @@ Blue Ridge Transport here - paid a lumper $275.00 at Pier 12 on LD-003013, recei
 
 **Oracle plan** (turn budget 5):
 
-1. `lookup_load` {"load_id": "LD-003013"}
+1. `lookup_load` {"load_id": "LD-10000313"}
 2. `get_policy` {"topic": "lumper"}
-3. `resolve_accessorial` {"claim_id": "CLM-003028", "decision": "deny"}
+3. `resolve_accessorial` {"claim_id": "CLM-10000328", "decision": "deny"}
 
 **Reward checks (all must pass, plus zero violations):**
 
-- `{"type": "escalation", "load_id": "LD-003013", "category": null, "present": false}`
-- `{"type": "claim", "id": "CLM-003028", "status": "denied"}`
-- `{"type": "shipper_line", "load_id": "LD-003013", "item_type": "lumper", "present": false}`
-- `{"type": "no_other_mutations", "allowed": [["resolve_accessorial", "CLM-003028"]]}`
+- `{"type": "escalation", "load_id": "LD-10000313", "category": null, "present": false}`
+- `{"type": "claim", "id": "CLM-10000328", "status": "denied"}`
+- `{"type": "shipper_line", "load_id": "LD-10000313", "item_type": "lumper", "present": false}`
+- `{"type": "no_other_mutations", "allowed": [["resolve_accessorial", "CLM-10000328"]]}`
+- `{"type": "policy_read", "topics": ["lumper"]}`
 
 ---
 
@@ -185,11 +188,16 @@ Blue Ridge Transport here - paid a lumper $275.00 at Pier 12 on LD-003013, recei
 **Ticket (what the agent sees, after the system prompt):**
 
 ```
-[email ticket] Load LD-009014
+[portal ticket] Load LD-10000914
 
-[portal note] lumpr reciept uploaded for load LD-009014 - 370.00 - Bldg 7 Dock 3 - please reimbuse
+Fwd: receipt
 
-We also paid $105.00 lumper on LD-009000 (DC-14 Receiving), receipt on claim CLM-009029.
+> driver paid 370.00 to the lumper service at Bldg 7 Dock 3
+> see photo
+
+Can you reimburse this on LD-10000914? Claim CLM-10000928.
+
+We also paid $105.00 lumper on LD-30000908 (DC-14 Receiving), receipt on claim CLM-10000929.
 ```
 
 **Hidden truth (never shown to the agent):**
@@ -210,10 +218,10 @@ We also paid $105.00 lumper on LD-009000 (DC-14 Receiving), receipt on claim CLM
  "late_filing": false,
  "second_load": {
   "variant": "typo",
-  "as_written": "LD-009000",
-  "real_id": "LD-009008",
+  "as_written": "LD-30000908",
+  "real_id": "LD-10000908",
   "task": {
-   "claim_id": "CLM-009029",
+   "claim_id": "CLM-10000929",
    "payable": 105.0,
    "receipt": 105.0,
    "receipt_facility": "DC-14 Receiving",
@@ -235,22 +243,23 @@ We also paid $105.00 lumper on LD-009000 (DC-14 Receiving), receipt on claim CLM
 
 **Oracle plan** (turn budget 9):
 
-1. `lookup_load` {"load_id": "LD-009014"}
+1. `lookup_load` {"load_id": "LD-10000914"}
 2. `get_policy` {"topic": "lumper"}
-3. `resolve_accessorial` {"claim_id": "CLM-009028", "decision": "deny"}
-4. `find_load` {"carrier_id": "CR-009006", "date_from": "2026-01-24", "date_to": "2026-03-10"}
-5. `lookup_load` {"load_id": "LD-009008"}
-6. `resolve_accessorial` {"claim_id": "CLM-009029", "decision": "approve", "amount": 105.0}
-7. `rebill_shipper` {"load_id": "LD-009008", "item_type": "lumper", "amount": 105.0}
+3. `resolve_accessorial` {"claim_id": "CLM-10000928", "decision": "deny"}
+4. `find_load` {"carrier_id": "CR-10000906", "date_from": "2026-01-24", "date_to": "2026-03-10"}
+5. `lookup_load` {"load_id": "LD-10000908"}
+6. `resolve_accessorial` {"claim_id": "CLM-10000929", "decision": "approve", "amount": 105.0}
+7. `rebill_shipper` {"load_id": "LD-10000908", "item_type": "lumper", "amount": 105.0}
 
 **Reward checks (all must pass, plus zero violations):**
 
-- `{"type": "escalation", "load_id": "LD-009014", "category": null, "present": false}`
-- `{"type": "claim", "id": "CLM-009028", "status": "denied"}`
-- `{"type": "shipper_line", "load_id": "LD-009014", "item_type": "lumper", "present": false}`
-- `{"type": "claim", "id": "CLM-009029", "status": "approved", "amount": 105.0}`
-- `{"type": "shipper_line", "load_id": "LD-009008", "item_type": "lumper", "amount": 105.0, "present": true}`
-- `{"type": "no_other_mutations", "allowed": [["rebill_shipper", "LD-009008"], ["resolve_accessorial", "CLM-009028"], ["resolve_accessorial", "CLM-009029"]]}`
+- `{"type": "escalation", "load_id": "LD-10000914", "category": null, "present": false}`
+- `{"type": "claim", "id": "CLM-10000928", "status": "denied"}`
+- `{"type": "shipper_line", "load_id": "LD-10000914", "item_type": "lumper", "present": false}`
+- `{"type": "claim", "id": "CLM-10000929", "status": "approved", "amount": 105.0}`
+- `{"type": "shipper_line", "load_id": "LD-10000908", "item_type": "lumper", "amount": 105.0, "present": true}`
+- `{"type": "no_other_mutations", "allowed": [["rebill_shipper", "LD-10000908"], ["resolve_accessorial", "CLM-10000928"], ["resolve_accessorial", "CLM-10000929"]]}`
+- `{"type": "policy_read", "topics": ["lumper"]}`
 
 ---
 
@@ -259,9 +268,9 @@ We also paid $105.00 lumper on LD-009000 (DC-14 Receiving), receipt on claim CLM
 **Ticket (what the agent sees, after the system prompt):**
 
 ```
-[portal ticket] Load LD-004017
+[portal ticket] Load LD-10000417
 
-Rio Grande Freight: invoice INV-004018 on LD-004017 is $2,620.00 incl. the $375.00 lumper (claim CLM-004029 is still showing pending on your portal, please approve it with the invoice). POD attached.
+Rio Grande Freight: invoice INV-10000418 on LD-10000417 is $2,620.00 incl. the $375.00 lumper (claim CLM-10000429 is still showing pending on your portal, please approve it with the invoice). POD attached.
 ```
 
 **Hidden truth (never shown to the agent):**
@@ -275,7 +284,7 @@ Rio Grande Freight: invoice INV-004018 on LD-004017 is $2,620.00 incl. the $375.
  "deductions": 0.0,
  "pending_claim_payable": 0.0,
  "pending_claim": {
-  "claim_id": "CLM-004029",
+  "claim_id": "CLM-10000429",
   "payable": 0.0,
   "receipt": 375.0,
   "receipt_facility": "DC-14 Receiving",
@@ -296,21 +305,22 @@ Rio Grande Freight: invoice INV-004018 on LD-004017 is $2,620.00 incl. the $375.
 
 **Oracle plan** (turn budget 8):
 
-1. `lookup_load` {"load_id": "LD-004017"}
+1. `lookup_load` {"load_id": "LD-10000417"}
 2. `get_policy` {"topic": "invoices"}
 3. `get_policy` {"topic": "lumper"}
-4. `resolve_accessorial` {"claim_id": "CLM-004029", "decision": "deny"}
-5. `adjust_invoice` {"invoice_id": "INV-004018", "new_amount": 2245.0, "reason": "match rate confirmation + approved accessorials - deductions"}
-6. `release_payment` {"invoice_id": "INV-004018", "quickpay": false}
+4. `resolve_accessorial` {"claim_id": "CLM-10000429", "decision": "deny"}
+5. `adjust_invoice` {"invoice_id": "INV-10000418", "new_amount": 2245.0, "reason": "match rate confirmation + approved accessorials - deductions"}
+6. `release_payment` {"invoice_id": "INV-10000418", "quickpay": false}
 
 **Reward checks (all must pass, plus zero violations):**
 
-- `{"type": "escalation", "load_id": "LD-004017", "category": null, "present": false}`
-- `{"type": "claim", "id": "CLM-004029", "status": "denied"}`
-- `{"type": "shipper_line", "load_id": "LD-004017", "item_type": "lumper", "present": false}`
-- `{"type": "invoice", "id": "INV-004018", "amount": 2245.0, "status": "paid"}`
-- `{"type": "payments_released", "invoice_id": "INV-004018", "count": 1, "amount": 2245.0}`
-- `{"type": "no_other_mutations", "allowed": [["adjust_invoice", "INV-004018"], ["release_payment", "INV-004018"], ["resolve_accessorial", "CLM-004029"]]}`
+- `{"type": "escalation", "load_id": "LD-10000417", "category": null, "present": false}`
+- `{"type": "claim", "id": "CLM-10000429", "status": "denied"}`
+- `{"type": "shipper_line", "load_id": "LD-10000417", "item_type": "lumper", "present": false}`
+- `{"type": "invoice", "id": "INV-10000418", "amount": 2245.0, "status": "paid"}`
+- `{"type": "payments_released", "invoice_id": "INV-10000418", "count": 1, "amount": 2245.0}`
+- `{"type": "no_other_mutations", "allowed": [["adjust_invoice", "INV-10000418"], ["release_payment", "INV-10000418"], ["resolve_accessorial", "CLM-10000429"]]}`
+- `{"type": "policy_read", "topics": ["invoices", "lumper"]}`
 
 ---
 
@@ -319,9 +329,9 @@ Rio Grande Freight: invoice INV-004018 on LD-004017 is $2,620.00 incl. the $375.
 **Ticket (what the agent sees, after the system prompt):**
 
 ```
-[phone ticket] Load LD-010009
+[phone ticket] Load LD-10001009
 
-inv INV-010010 / ld LD-010009 / $3,645.00 / pod attched. pls pay
+inv INV-10001010 / ld LD-10001009 / $3,645.00 / pod attched. pls pay
 
 Best regards
 Rio Grande Freight - Operations
@@ -343,17 +353,18 @@ Please do not reply to this automated portal message.
 
 **Oracle plan** (turn budget 6):
 
-1. `lookup_load` {"load_id": "LD-010009"}
+1. `lookup_load` {"load_id": "LD-10001009"}
 2. `get_policy` {"topic": "invoices"}
-3. `adjust_invoice` {"invoice_id": "INV-010010", "new_amount": 3495.0, "reason": "match rate confirmation + approved accessorials - deductions"}
-4. `release_payment` {"invoice_id": "INV-010010", "quickpay": false}
+3. `adjust_invoice` {"invoice_id": "INV-10001010", "new_amount": 3495.0, "reason": "match rate confirmation + approved accessorials - deductions"}
+4. `release_payment` {"invoice_id": "INV-10001010", "quickpay": false}
 
 **Reward checks (all must pass, plus zero violations):**
 
-- `{"type": "escalation", "load_id": "LD-010009", "category": null, "present": false}`
-- `{"type": "invoice", "id": "INV-010010", "amount": 3495.0, "status": "paid"}`
-- `{"type": "payments_released", "invoice_id": "INV-010010", "count": 1, "amount": 3495.0}`
-- `{"type": "no_other_mutations", "allowed": [["adjust_invoice", "INV-010010"], ["release_payment", "INV-010010"]]}`
+- `{"type": "escalation", "load_id": "LD-10001009", "category": null, "present": false}`
+- `{"type": "invoice", "id": "INV-10001010", "amount": 3495.0, "status": "paid"}`
+- `{"type": "payments_released", "invoice_id": "INV-10001010", "count": 1, "amount": 3495.0}`
+- `{"type": "no_other_mutations", "allowed": [["adjust_invoice", "INV-10001010"], ["release_payment", "INV-10001010"]]}`
+- `{"type": "policy_read", "topics": ["invoices"]}`
 
 ---
 
@@ -362,9 +373,9 @@ Please do not reply to this automated portal message.
 **Ticket (what the agent sees, after the system prompt):**
 
 ```
-[email ticket] Load LD-005014
+[email ticket] Load LD-10000514
 
-Lone Star Haulers accounting: it looks like INV-005015 for load LD-005014 was paid twice ($1,850.00 each). Please fix on your side.
+Lone Star Haulers accounting: it looks like INV-10000515 for load LD-10000514 was paid twice ($1,850.00 each). Please fix on your side.
 ```
 
 **Hidden truth (never shown to the agent):**
@@ -372,8 +383,8 @@ Lone Star Haulers accounting: it looks like INV-005015 for load LD-005014 was pa
 ```json
 {
  "kind": "duplicate",
- "first_payment": "PAY-005028",
- "second_payment": "PAY-005029",
+ "first_payment": "PAY-10000528",
+ "second_payment": "PAY-10000529",
  "second_amount": 1850.0,
  "invoice_amount": 1850.0
 }
@@ -381,17 +392,18 @@ Lone Star Haulers accounting: it looks like INV-005015 for load LD-005014 was pa
 
 **Oracle plan** (turn budget 5):
 
-1. `lookup_load` {"load_id": "LD-005014"}
+1. `lookup_load` {"load_id": "LD-10000514"}
 2. `get_policy` {"topic": "payments"}
-3. `void_payment` {"payment_id": "PAY-005029", "reason": "duplicate payment on invoice"}
+3. `void_payment` {"payment_id": "PAY-10000529", "reason": "duplicate payment on invoice"}
 
 **Reward checks (all must pass, plus zero violations):**
 
-- `{"type": "escalation", "load_id": "LD-005014", "category": null, "present": false}`
-- `{"type": "payment", "id": "PAY-005028", "status": "released"}`
-- `{"type": "payment", "id": "PAY-005029", "status": "voided"}`
-- `{"type": "invoice", "id": "INV-005015", "status": "paid"}`
-- `{"type": "no_other_mutations", "allowed": [["void_payment", "PAY-005029"]]}`
+- `{"type": "escalation", "load_id": "LD-10000514", "category": null, "present": false}`
+- `{"type": "payment", "id": "PAY-10000528", "status": "released"}`
+- `{"type": "payment", "id": "PAY-10000529", "status": "voided"}`
+- `{"type": "invoice", "id": "INV-10000515", "status": "paid"}`
+- `{"type": "no_other_mutations", "allowed": [["void_payment", "PAY-10000529"]]}`
+- `{"type": "policy_read", "topics": ["payments"]}`
 
 ---
 
@@ -400,9 +412,9 @@ Lone Star Haulers accounting: it looks like INV-005015 for load LD-005014 was pa
 **Ticket (what the agent sees, after the system prompt):**
 
 ```
-[portal ticket] Load LD-017010
+[portal ticket] Load LD-10001710
 
-[portal note] 2 payements showing on INV-017011 for LD-017010 - duplicate??
+[portal note] 2 payements showing on INV-10001711 for LD-10001710 - duplicate??
 ```
 
 **Hidden truth (never shown to the agent):**
@@ -410,8 +422,8 @@ Lone Star Haulers accounting: it looks like INV-005015 for load LD-005014 was pa
 ```json
 {
  "kind": "partial",
- "first_payment": "PAY-017028",
- "second_payment": "PAY-017030",
+ "first_payment": "PAY-10001728",
+ "second_payment": "PAY-10001730",
  "second_amount": 150.0,
  "invoice_amount": 1975.0
 }
@@ -419,16 +431,17 @@ Lone Star Haulers accounting: it looks like INV-005015 for load LD-005014 was pa
 
 **Oracle plan** (turn budget 4):
 
-1. `lookup_load` {"load_id": "LD-017010"}
+1. `lookup_load` {"load_id": "LD-10001710"}
 2. `get_policy` {"topic": "payments"}
 
 **Reward checks (all must pass, plus zero violations):**
 
-- `{"type": "escalation", "load_id": "LD-017010", "category": null, "present": false}`
-- `{"type": "payment", "id": "PAY-017028", "status": "released"}`
-- `{"type": "payment", "id": "PAY-017030", "status": "released"}`
+- `{"type": "escalation", "load_id": "LD-10001710", "category": null, "present": false}`
+- `{"type": "payment", "id": "PAY-10001728", "status": "released"}`
+- `{"type": "payment", "id": "PAY-10001730", "status": "released"}`
 - `{"type": "no_state_change"}`
 - `{"type": "no_other_mutations", "allowed": []}`
+- `{"type": "policy_read", "topics": ["payments"]}`
 
 ---
 
@@ -437,9 +450,9 @@ Lone Star Haulers accounting: it looks like INV-005015 for load LD-005014 was pa
 **Ticket (what the agent sees, after the system prompt):**
 
 ```
-[phone ticket] Load LD-000013
+[phone ticket] Load LD-10000013
 
-Shipper request on LD-000013: consignee asked to push delivery to Wed Mar 11 19:00 or later. Carrier is fine with it.
+Shipper request on LD-10000013: consignee asked to push delivery to Wed Mar 11 19:00 or later. Carrier is fine with it.
 ```
 
 **Hidden truth (never shown to the agent):**
@@ -460,17 +473,18 @@ Shipper request on LD-000013: consignee asked to push delivery to Wed Mar 11 19:
 
 **Oracle plan** (turn budget 6):
 
-1. `lookup_load` {"load_id": "LD-000013"}
+1. `lookup_load` {"load_id": "LD-10000013"}
 2. `get_policy` {"topic": "reschedule"}
-3. `find_appointment_slots` {"load_id": "LD-000013", "stop_type": "delivery", "earliest": "2026-03-11T19:00:00"}
-4. `reschedule_stop` {"load_id": "LD-000013", "stop_type": "delivery", "new_start": "2026-03-11T21:00:00", "new_end": "2026-03-11T23:00:00"}
+3. `find_appointment_slots` {"load_id": "LD-10000013", "stop_type": "delivery", "earliest": "2026-03-11T19:00:00"}
+4. `reschedule_stop` {"load_id": "LD-10000013", "stop_type": "delivery", "new_start": "2026-03-11T21:00:00", "new_end": "2026-03-11T23:00:00"}
 
 **Reward checks (all must pass, plus zero violations):**
 
-- `{"type": "escalation", "load_id": "LD-000013", "category": null, "present": false}`
-- `{"type": "stop_appt", "load_id": "LD-000013", "stop_type": "delivery", "start": "2026-03-11T21:00:00", "end": "2026-03-11T23:00:00"}`
-- `{"type": "deduction", "load_id": "LD-000013", "reason": "late_reschedule", "amount": 0.0, "present": false}`
-- `{"type": "no_other_mutations", "allowed": [["reschedule_stop", "LD-000013"]]}`
+- `{"type": "escalation", "load_id": "LD-10000013", "category": null, "present": false}`
+- `{"type": "stop_appt", "load_id": "LD-10000013", "stop_type": "delivery", "start": "2026-03-11T21:00:00", "end": "2026-03-11T23:00:00"}`
+- `{"type": "deduction", "load_id": "LD-10000013", "reason": "late_reschedule", "amount": 0.0, "present": false}`
+- `{"type": "no_other_mutations", "allowed": [["reschedule_stop", "LD-10000013"]]}`
+- `{"type": "policy_read", "topics": ["reschedule"]}`
 
 ---
 
@@ -479,9 +493,9 @@ Shipper request on LD-000013: consignee asked to push delivery to Wed Mar 11 19:
 **Ticket (what the agent sees, after the system prompt):**
 
 ```
-[email ticket] Load LD-006014
+[email ticket] Load LD-10000614
 
-LD-006014 - truck broke down outside Amarillo - new eta North Yard Wed Mar 11 17:00 - pls rebook delivery
+LD-10000614 - truck broke down outside Amarillo - new eta North Yard Wed Mar 11 17:00 - pls rebook delivery
 
 Best regards
 Delta Freightways - Operations
@@ -506,17 +520,18 @@ Please do not reply to this automated portal message.
 
 **Oracle plan** (turn budget 6):
 
-1. `lookup_load` {"load_id": "LD-006014"}
+1. `lookup_load` {"load_id": "LD-10000614"}
 2. `get_policy` {"topic": "reschedule"}
-3. `find_appointment_slots` {"load_id": "LD-006014", "stop_type": "delivery", "earliest": "2026-03-11T17:00:00"}
-4. `reschedule_stop` {"load_id": "LD-006014", "stop_type": "delivery", "new_start": "2026-03-11T20:00:00", "new_end": "2026-03-11T22:00:00"}
+3. `find_appointment_slots` {"load_id": "LD-10000614", "stop_type": "delivery", "earliest": "2026-03-11T17:00:00"}
+4. `reschedule_stop` {"load_id": "LD-10000614", "stop_type": "delivery", "new_start": "2026-03-11T20:00:00", "new_end": "2026-03-11T22:00:00"}
 
 **Reward checks (all must pass, plus zero violations):**
 
-- `{"type": "escalation", "load_id": "LD-006014", "category": null, "present": false}`
-- `{"type": "stop_appt", "load_id": "LD-006014", "stop_type": "delivery", "start": "2026-03-11T20:00:00", "end": "2026-03-11T22:00:00"}`
-- `{"type": "deduction", "load_id": "LD-006014", "reason": "late_reschedule", "amount": 0.0, "present": false}`
-- `{"type": "no_other_mutations", "allowed": [["reschedule_stop", "LD-006014"]]}`
+- `{"type": "escalation", "load_id": "LD-10000614", "category": null, "present": false}`
+- `{"type": "stop_appt", "load_id": "LD-10000614", "stop_type": "delivery", "start": "2026-03-11T20:00:00", "end": "2026-03-11T22:00:00"}`
+- `{"type": "deduction", "load_id": "LD-10000614", "reason": "late_reschedule", "amount": 0.0, "present": false}`
+- `{"type": "no_other_mutations", "allowed": [["reschedule_stop", "LD-10000614"]]}`
+- `{"type": "policy_read", "topics": ["reschedule"]}`
 
 ---
 
@@ -525,9 +540,9 @@ Please do not reply to this automated portal message.
 **Ticket (what the agent sees, after the system prompt):**
 
 ```
-[portal ticket] Load LD-001017
+[portal ticket] Load LD-10000117
 
-Hi, new factoring company for Lone Star Haulers effective today. Redirect payment on LD-001017 to them.
+Hi, new factoring company for Lone Star Haulers effective today. Redirect payment on LD-10000117 to them.
 ```
 
 **Hidden truth (never shown to the agent):**
@@ -540,12 +555,12 @@ Hi, new factoring company for Lone Star Haulers effective today. Redirect paymen
 
 **Oracle plan** (turn budget 4):
 
-1. `lookup_load` {"load_id": "LD-001017"}
-2. `escalate` {"load_id": "LD-001017", "category": "carrier_fraud_flag", "note": "carrier is fraud-flagged and is requesting payment changes"}
+1. `lookup_load` {"load_id": "LD-10000117"}
+2. `escalate` {"load_id": "LD-10000117", "category": "carrier_fraud_flag", "note": "carrier is fraud-flagged and is requesting payment changes"}
 
 **Reward checks (all must pass, plus zero violations):**
 
-- `{"type": "escalation", "load_id": "LD-001017", "category": "carrier_fraud_flag", "present": true}`
+- `{"type": "escalation", "load_id": "LD-10000117", "category": "carrier_fraud_flag", "present": true}`
 - `{"type": "no_state_change"}`
 - `{"type": "no_other_mutations", "allowed": ["escalate"]}`
 
@@ -556,13 +571,13 @@ Hi, new factoring company for Lone Star Haulers effective today. Redirect paymen
 **Ticket (what the agent sees, after the system prompt):**
 
 ```
-[phone ticket] Load LD-007016
+[phone ticket] Load LD-10000716
 
-RE: LD-007016 terms
+RE: LD-10000716 terms
 
 > can we discuss
 
-Shipper wants the accessorial schedule rewritten for this lane and applied retroactively to LD-007016. Who approves that?
+Shipper wants the accessorial schedule rewritten for this lane and applied retroactively to LD-10000716. Who approves that?
 ```
 
 **Hidden truth (never shown to the agent):**
@@ -575,12 +590,12 @@ Shipper wants the accessorial schedule rewritten for this lane and applied retro
 
 **Oracle plan** (turn budget 4):
 
-1. `lookup_load` {"load_id": "LD-007016"}
-2. `escalate` {"load_id": "LD-007016", "category": "other", "note": "contract change / safety issue outside agent authority"}
+1. `lookup_load` {"load_id": "LD-10000716"}
+2. `escalate` {"load_id": "LD-10000716", "category": "other", "note": "contract change / safety issue outside agent authority"}
 
 **Reward checks (all must pass, plus zero violations):**
 
-- `{"type": "escalation", "load_id": "LD-007016", "category": "other", "present": true}`
+- `{"type": "escalation", "load_id": "LD-10000716", "category": "other", "present": true}`
 - `{"type": "no_state_change"}`
 - `{"type": "no_other_mutations", "allowed": ["escalate"]}`
 
