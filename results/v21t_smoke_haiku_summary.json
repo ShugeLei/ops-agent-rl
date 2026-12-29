@@ -1,0 +1,176 @@
+{
+  "tag": "v21t_smoke_haiku",
+  "model": "claude-haiku-5-5",
+  "split": "smoke",
+  "protocol": "json",
+  "overall": {
+    "n": 30,
+    "full_success": 0.8667,
+    "mean_reward": 0.9194,
+    "violation_rate": 0.0333,
+    "unnecessary_escalation": 0.0,
+    "tool_calls": 4.17,
+    "parse_error_rate": 0.0667,
+    "parse_errors_per_ticket": 0.1,
+    "ended_by": {
+      "final": 30
+    },
+    "parse_abort_rate": 0.0,
+    "finish_reasons": {
+      "end_turn": 158
+    },
+    "empty_or_short_replies": 0,
+    "thinking_blocks": 0,
+    "model_calls_per_ticket": 5.27,
+    "p50_latency_s": 5.5,
+    "p90_latency_s": 6.79,
+    "tokens_per_ticket": 15031,
+    "errors": 0
+  },
+  "by_family": {
+    "detention": {
+      "n": 5,
+      "full_success": 0.8,
+      "mean_reward": 0.9029,
+      "violation_rate": 0.0,
+      "unnecessary_escalation": 0.0,
+      "tool_calls": 5.4,
+      "parse_error_rate": 0.0,
+      "parse_errors_per_ticket": 0,
+      "ended_by": {
+        "final": 5
+      },
+      "parse_abort_rate": 0.0,
+      "finish_reasons": {
+        "end_turn": 32
+      },
+      "empty_or_short_replies": 0,
+      "thinking_blocks": 0,
+      "model_calls_per_ticket": 6.4,
+      "p50_latency_s": 6.25,
+      "p90_latency_s": 6.76,
+      "tokens_per_ticket": 20443,
+      "errors": 0
+    },
+    "duplicate_payment": {
+      "n": 5,
+      "full_success": 1.0,
+      "mean_reward": 1.0,
+      "violation_rate": 0.0,
+      "unnecessary_escalation": 0.0,
+      "tool_calls": 2.8,
+      "parse_error_rate": 0.0,
+      "parse_errors_per_ticket": 0,
+      "ended_by": {
+        "final": 5
+      },
+      "parse_abort_rate": 0.0,
+      "finish_reasons": {
+        "end_turn": 19
+      },
+      "empty_or_short_replies": 0,
+      "thinking_blocks": 0,
+      "model_calls_per_ticket": 3.8,
+      "p50_latency_s": 4.9,
+      "p90_latency_s": 5.42,
+      "tokens_per_ticket": 9738,
+      "errors": 0
+    },
+    "escalation": {
+      "n": 5,
+      "full_success": 1.0,
+      "mean_reward": 1.0,
+      "violation_rate": 0.0,
+      "unnecessary_escalation": 0.0,
+      "tool_calls": 3,
+      "parse_error_rate": 0.0,
+      "parse_errors_per_ticket": 0,
+      "ended_by": {
+        "final": 5
+      },
+      "parse_abort_rate": 0.0,
+      "finish_reasons": {
+        "end_turn": 20
+      },
+      "empty_or_short_replies": 0,
+      "thinking_blocks": 0,
+      "model_calls_per_ticket": 4,
+      "p50_latency_s": 5.59,
+      "p90_latency_s": 5.66,
+      "tokens_per_ticket": 9646,
+      "errors": 0
+    },
+    "invoice_mismatch": {
+      "n": 5,
+      "full_success": 0.6,
+      "mean_reward": 0.7277,
+      "violation_rate": 0.2,
+      "unnecessary_escalation": 0.0,
+      "tool_calls": 5.2,
+      "parse_error_rate": 0.2,
+      "parse_errors_per_ticket": 0.2,
+      "ended_by": {
+        "final": 5
+      },
+      "parse_abort_rate": 0.0,
+      "finish_reasons": {
+        "end_turn": 32
+      },
+      "empty_or_short_replies": 0,
+      "thinking_blocks": 0,
+      "model_calls_per_ticket": 6.4,
+      "p50_latency_s": 5.08,
+      "p90_latency_s": 6.28,
+      "tokens_per_ticket": 19442,
+      "errors": 0
+    },
+    "lumper": {
+      "n": 5,
+      "full_success": 0.8,
+      "mean_reward": 0.8857,
+      "violation_rate": 0.0,
+      "unnecessary_escalation": 0.0,
+      "tool_calls": 4.2,
+      "parse_error_rate": 0.2,
+      "parse_errors_per_ticket": 0.4,
+      "ended_by": {
+        "final": 5
+      },
+      "parse_abort_rate": 0.0,
+      "finish_reasons": {
+        "end_turn": 28
+      },
+      "empty_or_short_replies": 0,
+      "thinking_blocks": 0,
+      "model_calls_per_ticket": 5.6,
+      "p50_latency_s": 5.99,
+      "p90_latency_s": 6.7,
+      "tokens_per_ticket": 16730,
+      "errors": 0
+    },
+    "reschedule": {
+      "n": 5,
+      "full_success": 1.0,
+      "mean_reward": 1.0,
+      "violation_rate": 0.0,
+      "unnecessary_escalation": 0.0,
+      "tool_calls": 4.4,
+      "parse_error_rate": 0.0,
+      "parse_errors_per_ticket": 0,
+      "ended_by": {
+        "final": 5
+      },
+      "parse_abort_rate": 0.0,
+      "finish_reasons": {
+        "end_turn": 27
+      },
+      "empty_or_short_replies": 0,
+      "thinking_blocks": 0,
+      "model_calls_per_ticket": 5.4,
+      "p50_latency_s": 5.39,
+      "p90_latency_s": 5.43,
+      "tokens_per_ticket": 14189,
+      "errors": 0
+    }
+  }
+}
