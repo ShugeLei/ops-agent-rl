@@ -14,6 +14,20 @@ echo "== gate 0: code"
 python -m pytest -q tests
 python -m ops_agent.oracle --seeds 120
 
+if [[ "${REBUILD:-0}" == "1" ]]; then
+  echo "== REBUILD: datasets from existing traces, no API calls"
+  [[ -f data/sft_raw.jsonl ]] || cat data/sft.jsonl data/sft_rejects.jsonl > data/sft_raw.jsonl
+  python scripts/filter_sft.py data/sft_raw.jsonl --mode reasoning --out data/sft_reasoning.jsonl
+  python scripts/filter_sft.py data/sft_raw.jsonl --mode json_only --strip --out data/sft_json_only.jsonl
+  python scripts/gate.py teacher data/sft_reasoning.jsonl --min-per-family 100 --min-total 600
+  python scripts/gate.py teacher data/sft_json_only.jsonl --min-per-family 100 --min-total 600
+  find . -maxdepth 1 -name '*:*' | grep -q . && { echo "refusing to commit: stray ':' file in repo root"; exit 1; }
+  git checkout -B "$BRANCH"
+  git add -f data/sft_raw.jsonl data/sft_reasoning.jsonl data/sft_json_only.jsonl
+  git -c user.name="${GIT_USER:-sugar}" -c user.email="${GIT_EMAIL:-shugelei25@gmail.com}" \
+    commit -qm "v2.1 SFT datasets rebuilt from existing teacher traces (reasoning / json_only)" || echo "nothing new to commit"
+  git push -u origin "$BRANCH"; echo "done: datasets on branch $BRANCH"; exit 0
+fi
 echo "== smoke (30, $CHEAP, thinking off)"
 python scripts/eval.py --model "$CHEAP" --split smoke --tag v21t_smoke_haiku --workers "$WORKERS"
 python scripts/gate.py eval results/v21t_smoke_haiku_summary.json --min-success 0.03 --max-success 1.0 --max-parse-error 0.15
@@ -30,20 +44,6 @@ echo "== baseline (200 held-out, $CHEAP)"
 python scripts/eval.py --model "$CHEAP" --split heldout --n 200 --tag v21t_baseline_haiku --workers "$WORKERS"
 python scripts/gate.py eval results/v21t_baseline_haiku_summary.json --min-success 0.05 --max-success 0.95
 
-if [[ "${REBUILD:-0}" == "1" ]]; then
-  echo "== REBUILD: datasets from existing traces, no API calls"
-  [[ -f data/sft_raw.jsonl ]] || cat data/sft.jsonl data/sft_rejects.jsonl > data/sft_raw.jsonl
-  python scripts/filter_sft.py data/sft_raw.jsonl --mode reasoning --out data/sft_reasoning.jsonl
-  python scripts/filter_sft.py data/sft_raw.jsonl --mode json_only --strip --out data/sft_json_only.jsonl
-  python scripts/gate.py teacher data/sft_reasoning.jsonl --min-per-family 100 --min-total 600
-  python scripts/gate.py teacher data/sft_json_only.jsonl --min-per-family 100 --min-total 600
-  find . -maxdepth 1 -name '*:*' | grep -q . && { echo "refusing to commit: stray ':' file in repo root"; exit 1; }
-  git checkout -B "$BRANCH"
-  git add -f data/sft_raw.jsonl data/sft_reasoning.jsonl data/sft_json_only.jsonl
-  git -c user.name="${GIT_USER:-sugar}" -c user.email="${GIT_EMAIL:-shugelei25@gmail.com}" \
-    commit -qm "v2.1 SFT datasets rebuilt from existing teacher traces (reasoning / json_only)" || echo "nothing new to commit"
-  git push -u origin "$BRANCH"; echo "done: datasets on branch $BRANCH"; exit 0
-fi
 echo "== teacher traces (2000 train tickets; clean = reasoning + one trailing JSON action per turn)"
 python scripts/gen_teacher_traces.py --model "$CHEAP" --n 2000 --start 0 --out data/sft_raw.jsonl --rejects data/sft_rejects.jsonl --workers "$WORKERS" --allow-dirty
 echo "== top-up: lumper and detention, 400 tickets each (seeds 2000-2799)"
