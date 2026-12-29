@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -28,25 +29,77 @@ from ops_agent.tools import openai_tools  # noqa: E402
 from scripts.common import SPLITS, make_client, run_parallel  # noqa: E402
 
 
-def all_turns_pure_json(messages: list[dict]) -> bool:
-    """Every assistant turn is exactly one JSON action (optionally ```json-fenced): no prose,
-    no degenerate prefix, nothing after the object. SFT targets must be byte-clean."""
-    for m in messages:
-        if m["role"] != "assistant":
-            continue
-        text = m["content"].strip()
-        if text.startswith("```"):
-            body = text.strip("`")
-            if body.lower().startswith("json"):
-                body = body[4:]
-            text = body.strip()
+JUNK_PREFIX = re.compile(r"^[\s_/<>|`#*-]*(_\w+|/dev/\w+|<[^>]*>)")   # _placeholder, /dev/null, <tag>
+XML_TAG = re.compile(r"</?[A-Za-z_][\w.-]*(?:\s[^<>]*)?>")
+CLEAN_MODES = ("reasoning", "json_only")
+
+
+def split_turn(text: str) -> tuple[str, dict | None]:
+    """Split an assistant reply into (reasoning prose, action). The action must be the last
+    thing in the reply: one JSON object (optionally ```json-fenced) with nothing but
+    whitespace after it. Returns (text, None) when there is no such trailing object."""
+    t = text.strip()
+    if t.endswith("```"):
+        open_idx = t.rfind("```", 0, len(t) - 3)
+        if open_idx == -1:
+            return t, None
+        body = t[open_idx + 3:-3].strip()
+        if body.lower().startswith("json"):
+            body = body[4:].strip()
+        prose = t[:open_idx].strip()
         try:
-            obj = json.loads(text)
+            obj = json.loads(body)
         except json.JSONDecodeError:
-            return False
-        if not isinstance(obj, dict) or not ("tool" in obj or "final" in obj):
-            return False
-    return True
+            return t, None
+        return prose, obj if isinstance(obj, dict) else None
+    end = t.rfind("}")
+    if end == -1 or t[end + 1:].strip():
+        return t, None
+    start = t.rfind("{")
+    while start != -1:
+        try:
+            obj = json.loads(t[start:end + 1])
+            if isinstance(obj, dict):
+                return t[:start].strip(), obj
+        except json.JSONDecodeError:
+            pass
+        start = t.rfind("{", 0, start)
+    return t, None
+
+
+def turn_is_clean(text: str, mode: str) -> bool:
+    """json_only: the reply is exactly one JSON action.
+    reasoning: optional natural-language reasoning, then exactly one JSON action and nothing
+    after it; the reasoning must be real prose (no XML tags, no degenerate prefixes such as
+    `_placeholder` or `/dev/null`)."""
+    prose, obj = split_turn(text)
+    if obj is None or not ("tool" in obj or "final" in obj):
+        return False
+    if mode == "json_only":
+        return prose == ""
+    if prose == "":
+        return True
+    return not XML_TAG.search(prose) and not JUNK_PREFIX.match(prose) and re.search(r"[A-Za-z]{3,}", prose) is not None
+
+
+def all_turns_clean(messages: list[dict], mode: str = "reasoning") -> bool:
+    return all(turn_is_clean(m["content"], mode) for m in messages if m["role"] == "assistant")
+
+
+def strip_reasoning(messages: list[dict]) -> list[dict]:
+    """Rewrite every assistant turn to its JSON action alone (the json_only SFT target)."""
+    out = []
+    for m in messages:
+        if m["role"] == "assistant":
+            _, obj = split_turn(m["content"])
+            out.append({"role": "assistant", "content": json.dumps(obj)})
+        else:
+            out.append(m)
+    return out
+
+
+def all_turns_pure_json(messages: list[dict]) -> bool:   # kept for older callers/tests
+    return all_turns_clean(messages, "json_only")
 
 
 def main() -> None:
@@ -66,6 +119,9 @@ def main() -> None:
     ap.add_argument("--transport", default="auto", choices=["auto", "openai", "anthropic"])
     ap.add_argument("--allow-dirty", action="store_true",
                     help="keep traces with parse-error turns or non-JSON assistant turns (default: reject)")
+    ap.add_argument("--clean-mode", default="reasoning", choices=CLEAN_MODES,
+                    help="reasoning: prose reasoning + one trailing JSON action per turn (default); "
+                         "json_only: the action alone")
     args = ap.parse_args()
 
     client = make_client(transport=args.transport, model=args.model)
@@ -86,7 +142,7 @@ def main() -> None:
                             "n_parse_errors": res.n_parse_errors, "ended_by": res.ended_by, "model": args.model}}
             if args.protocol == "native":
                 rec["tools"] = openai_tools()
-            clean = args.allow_dirty or (res.n_parse_errors == 0 and all_turns_pure_json(res.messages))
+            clean = args.allow_dirty or (res.n_parse_errors == 0 and all_turns_clean(res.messages, args.clean_mode))
             rec["meta"]["clean"] = clean
             if res.error is None and res.reward >= threshold and res.ended_by == "final" and clean:
                 kept[res.family] += 1

@@ -1,6 +1,6 @@
 # prime-rl SFT warm-up on rejection-sampled teacher traces.
 #
-#   python scripts/gen_teacher_traces.py --model <teacher> --n 6000 --out data/sft.jsonl
+#   bash scripts/run_v2_1_teacher.sh  (writes data/sft_reasoning.jsonl and data/sft_json_only.jsonl)
 #   uv run sft @ configs/sft.toml
 #
 # Same caveat as rl.toml: verify field names against the installed prime-rl version.
@@ -18,7 +18,7 @@ project = "ops-agent-rl"
 name = "sft-8b-teacher-traces"
 
 [data]
-path = "data/sft.jsonl"
+path = "data/sft_reasoning.jsonl"   # ablation: data/sft_json_only.jsonl
 format = "chat"                 # messages + tools
 loss_mask = "assistant"         # mask user/system/tool tokens
 shuffle = true

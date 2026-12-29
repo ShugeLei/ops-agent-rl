@@ -689,3 +689,19 @@ def test_make_client_auto_transport_picks_native_for_claude(monkeypatch):
     assert seen == {"native": True}
     common.make_client(model="qwen3-8b")
     assert seen["openai"] == common.ANTHROPIC_OPENAI_COMPAT_URL   # key set, non-claude model -> compat endpoint
+
+
+def test_turn_is_clean_modes_and_strip():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from scripts.gen_teacher_traces import strip_reasoning, turn_is_clean
+    reasoning = 'The claim was filed late. Reading the deadlines policy.\n\n{"tool": "get_policy", "args": {"topic": "deadlines"}}'
+    assert turn_is_clean(reasoning, "reasoning") and not turn_is_clean(reasoning, "json_only")
+    assert turn_is_clean('{"final": "done"}', "json_only")
+    for junk in ['_placeholder\n\n{"tool": "a", "args": {}}', '/dev/null{"tool": "a", "args": {}}',
+                 '<invoice_check>{"tool": "a", "args": {}}</invoice_check>', '{"tool": "a", "args": {}} thanks',
+                 '{"tool": "resolve_acc', '']:
+        assert not turn_is_clean(junk, "reasoning"), junk
+    out = strip_reasoning([{"role": "user", "content": "t"}, {"role": "assistant", "content": reasoning}])
+    assert out[1]["content"] == '{"tool": "get_policy", "args": {"topic": "deadlines"}}'

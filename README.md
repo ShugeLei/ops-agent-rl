@@ -142,7 +142,7 @@ test guarantees every generated scenario is solvable.
 #    default when it is set), or set OPENAI_BASE_URL + OPENAI_API_KEY for any other provider.
 
 # 1. teacher traces, rejection-sampled on reward == 1.0 (cheap model is fine: the verifier filters)
-python scripts/gen_teacher_traces.py --model claude-haiku-5-5 --n 2000 --out data/sft.jsonl
+bash scripts/run_v2_1_teacher.sh   # Haiku smoke + baseline, teacher traces, both SFT datasets, gates
 
 # 2. SFT warm-up, then GRPO (prime-rl; see configs/*.toml, verify keys for your version)
 uv run sft @ configs/sft.toml
@@ -200,8 +200,17 @@ native Messages API instead of the OpenAI-compatible layer; `scripts/run_transpo
 runs the smoke split both ways so a transport that drops output cannot be mistaken for a
 model that cannot format. Teacher traces are kept only when clean — reward 1.0, ended by
 `{"final": ...}`, zero parse errors, and every assistant turn exactly one JSON object —
-because an SFT target with an error turn inside it teaches the error (`--allow-dirty`
-turns that off; `scripts/filter_sft.py` re-filters an existing file and reports the yield).
+because an SFT target with an error turn inside it teaches the error. "Clean" has two
+modes: `reasoning` (default) — optional natural-language reasoning followed by exactly one
+JSON action and nothing after it, with XML tags and degenerate prefixes (`_placeholder`,
+`/dev/null`) rejected; and `json_only` — the action alone. With thinking off, Haiku 5.5
+writes a sentence or two of reasoning before most actions (5,775 of 13,213 turns in the
+first clean run), which is useful signal for an 8B student, so `data/sft_reasoning.jsonl`
+is the primary SFT set and `data/sft_json_only.jsonl` (same episodes, reasoning stripped
+with `filter_sft.py --strip`) is the ablation: does keeping the teacher's reasoning in the
+targets help accuracy, and what does it cost in serving latency? The first clean filter was
+`json_only` only; it kept 7 of 2,800 traces and failed the teacher gate, which is how the
+reasoning mode came to be. The teacher gate itself (≥100 per family, ≥600 total) is unchanged.
 
 `agent_loop.py` keeps a `--protocol native` mode (OpenAI function calling) only for
 comparing against API models that are strongest with native tools; it is not used for
