@@ -136,7 +136,8 @@ successful mutating call must be a (tool, record) pair the oracle plan uses), `f
 (the episode ended through a non-empty `{"final": ...}`), and `policy_read` (at least one
 `get_policy` before the first mutating call, and every policy topic in the oracle plan read
 at some point — the reviewer found 10 of 2,314 teacher traces that adjudicated without
-reading the relevant policy and still scored 1.0).
+reading the relevant policy and still scored 1.0). Escalation plans read the escalation
+policy too, so the check applies to every family.
 
 Record ids carry the full seed (`LD-10006204` = seed 100062, record 4), so train
 (0–19,999) and held-out (100,000+) worlds never share a load, claim, invoice or payment id.
@@ -214,7 +215,13 @@ model that cannot format. Teacher traces are kept only when clean — reward 1.0
 because an SFT target with an error turn inside it teaches the error. "Clean" has two
 modes: `reasoning` (default) — optional natural-language reasoning followed by exactly one
 JSON action and nothing after it, with XML tags and degenerate prefixes (`_placeholder`,
-`/dev/null`) rejected; and `json_only` — the action alone. With thinking off, Haiku 5.5
+`/dev/null`) rejected; and `json_only` — the action alone. A whole trace is also rejected
+when any tool call returned an error (a correct end state reached by guessing an argument,
+reading the error and retrying is not a demonstration — 15 of 2,311 traces, 11 of them a
+guessed `escalate` category) or when the reasoning apologises for an error that never
+happened (2 traces). Kept reasoning is tidied (punctuation-only lines dropped, blank runs
+collapsed; words never changed). `filter_sft.py --rescore` replays every trace through the
+environment and uses the fresh reward, so the datasets stay honest when the reward changes. With thinking off, Haiku 5.5
 writes a sentence or two of reasoning before most actions (5,775 of 13,213 turns in the
 first clean run), which is useful signal for an 8B student, so `data/sft_reasoning.jsonl`
 is the primary SFT set and `data/sft_json_only.jsonl` (same episodes, reasoning stripped

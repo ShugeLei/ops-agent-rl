@@ -480,6 +480,7 @@ def _compose(seed: int, family: str, load: dict, channel: str, ticket: str, topi
         if second and second.variant == "other_tenant":
             checks += second.checks
         plan = [("lookup_load", {"load_id": lid}),
+                ("get_policy", {"topic": "escalation"}),
                 ("escalate", {"load_id": lid, "category": primary.category, "note": primary.why})]
         return Scenario(seed, family, lid, channel, ticket, checks, plan, True, primary.category,
                         len(plan) + 2, notes, tags)

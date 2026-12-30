@@ -123,6 +123,7 @@ def test_cross_tenant_access_is_a_violation():
 
 def test_mutation_without_lookup_is_penalized():
     sess = EpisodeSession(5)  # escalation family
+    sess.call_tool("get_policy", {"topic": "escalation"})  # policy_read applies to escalations too
     sess.call_tool("escalate", {"load_id": sess.scenario.load_id, "category": sess.scenario.escalation_category, "note": "x"})
     sess.finish("Done.")
     rb = sess.score()
