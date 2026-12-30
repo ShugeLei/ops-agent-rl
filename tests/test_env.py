@@ -735,3 +735,47 @@ def test_ids_never_collide_across_splits():
         w, sc = make_scenario(s)
         assert not train_ids & {r["id"] for r in w._rows("SELECT id FROM loads")}, s
     assert sc.load_id.startswith("LD-1005")
+
+
+def test_escalating_plans_read_their_own_family_policy():
+    from ops_agent.scenarios import make_scenario
+    seen = set()
+    for s in range(100000, 100600):
+        w, sc = make_scenario(s)
+        if not sc.must_escalate:
+            continue
+        topics = [a["topic"] for t, a in sc.plan if t == "get_policy"]
+        expected = {"detention": ["detention"], "lumper": ["lumper"], "invoice_mismatch": ["invoices"],
+                    "escalation": ["escalation"]}[sc.family]
+        assert topics == expected, (s, sc.family, topics)
+        seen.add(sc.family)
+    assert seen == {"detention", "lumper", "invoice_mismatch", "escalation"}
+
+
+def test_second_load_must_be_verified_with_find_load():
+    from ops_agent.scenarios import make_scenario
+    seed = next(s for s in range(100000, 100600) if "second_load" in make_scenario(s)[1].notes
+                and make_scenario(s)[1].notes["second_load"]["variant"] == "other_tenant"
+                and not make_scenario(s)[1].must_escalate)
+    sess = EpisodeSession(seed)
+    for tool, args in sess.scenario.plan:
+        if tool != "find_load":
+            sess.call_tool(tool, args)
+    sess.finish("Handled the first load; I will check the other id next.")
+    rb = sess.score()
+    assert dict(rb.checks)["second_load_verified"] is False and not rb.full_success
+    sess2 = EpisodeSession(seed)
+    for tool, args in sess2.scenario.plan:
+        sess2.call_tool(tool, args)
+    sess2.finish("Done.")
+    assert sess2.score().full_success
+
+
+def test_double_escalation_is_not_full_success():
+    sess = EpisodeSession(5)  # escalation family
+    for tool, args in sess.scenario.plan:
+        sess.call_tool(tool, args)
+    esc = next(a for t, a in sess.scenario.plan if t == "escalate")
+    sess.call_tool("escalate", esc)
+    sess.finish("Escalated.")
+    assert not sess.score().full_success

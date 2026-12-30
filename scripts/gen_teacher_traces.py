@@ -67,7 +67,7 @@ def split_turn(text: str) -> tuple[str, dict | None]:
 
 
 APOLOGY = re.compile(r"\b(sorry|apologi[sz]e|my (last|previous) (turn|reply|message)|i made an error)\b", re.I)
-STRAY_LINE = re.compile(r"^\W{0,3}$")      # a line that is only punctuation, e.g. ': ' or '-'
+STRAY_LINE = re.compile(r"^\s*[^\w\s]{1,3}\s*$")   # a line that is only punctuation, e.g. ': ' or '-' (not a blank line)
 
 
 def tidy_reasoning(prose: str) -> str:
@@ -113,7 +113,7 @@ def tidy_messages(messages: list[dict]) -> list[dict]:
     for m in messages:
         if m["role"] == "assistant":
             prose, obj = split_turn(m["content"])
-            body = json.dumps(obj)
+            body = json.dumps(obj, ensure_ascii=False)
             out.append({"role": "assistant", "content": (tidy_reasoning(prose) + "\n\n" + body) if prose else body})
         else:
             out.append(m)
@@ -145,7 +145,7 @@ def strip_reasoning(messages: list[dict]) -> list[dict]:
     for m in messages:
         if m["role"] == "assistant":
             _, obj = split_turn(m["content"])
-            out.append({"role": "assistant", "content": json.dumps(obj)})
+            out.append({"role": "assistant", "content": json.dumps(obj, ensure_ascii=False)})
         else:
             out.append(m)
     return out

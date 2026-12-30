@@ -66,7 +66,7 @@ def evaluate_checks(world: World, scenario: Scenario) -> list[tuple[str, bool]]:
         elif t == "escalation":
             esc = [r for r in snap["escalations"] if r["load_id"] == c["load_id"]]
             if c["present"]:
-                ok = len(esc) >= 1 and any(r["category"] == c["category"] for r in esc)
+                ok = len(esc) == 1 and esc[0]["category"] == c["category"]   # exactly one, right category
             else:
                 ok = len(esc) == 0
             out.append((f"escalation:{'present' if c['present'] else 'absent'}", ok))
@@ -110,6 +110,11 @@ def evaluate_checks(world: World, scenario: Scenario) -> list[tuple[str, bool]]:
             read_before = any(a.tool == "get_policy" and a.ok for a in world.audit[:first_mut])
             read_all = {a.args.get("topic") for a in world.audit if a.tool == "get_policy" and a.ok}
             out.append(("policy_read", read_before and set(c["topics"]).issubset(read_all)))
+        elif t == "second_load_verified":
+            # Rule 1: an id the ticket names that is not the primary load must be confirmed
+            # with find_load before the reply. 29 of 2,206 teacher traces instead told the
+            # requester they would "check it next" and still scored 1.0.
+            out.append(("second_load_verified", any(a.tool == "find_load" and a.ok for a in world.audit)))
         elif t == "no_other_mutations":
             # Every successful mutating call must use a tool the scenario's plan uses. This is
             # what makes "pay the invoice as a side quest" or "also deduct something" fail

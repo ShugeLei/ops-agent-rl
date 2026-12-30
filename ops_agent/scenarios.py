@@ -477,11 +477,13 @@ def _compose(seed: int, family: str, load: dict, channel: str, ticket: str, topi
         notes["why"] = primary.why
         checks = [{"type": "escalation", "load_id": lid, "category": primary.category, "present": True},
                   {"type": "no_state_change"}]
+        # The policy that says "escalate here" is the family's own (detention rules 1 and 5,
+        # lumper rule 5, invoices rule 4); only the escalation family has no other topic.
+        plan = [("lookup_load", {"load_id": lid})] + [("get_policy", {"topic": t}) for t in (topics or ["escalation"])]
         if second and second.variant == "other_tenant":
             checks += second.checks
-        plan = [("lookup_load", {"load_id": lid}),
-                ("get_policy", {"topic": "escalation"}),
-                ("escalate", {"load_id": lid, "category": primary.category, "note": primary.why})]
+            plan += second.plan            # find_load: rule 1 says confirm an unknown id before acting
+        plan.append(("escalate", {"load_id": lid, "category": primary.category, "note": primary.why}))
         return Scenario(seed, family, lid, channel, ticket, checks, plan, True, primary.category,
                         len(plan) + 2, notes, tags)
     checks = [{"type": "escalation", "load_id": lid, "category": None, "present": False}] + list(primary.checks)
@@ -791,6 +793,8 @@ def _finalize(scenario: Scenario) -> Scenario:
     topics = sorted({args["topic"] for tool, args in scenario.plan if tool == "get_policy"})
     if topics:
         scenario.checks.append({"type": "policy_read", "topics": topics})
+    if "second_load" in scenario.notes:
+        scenario.checks.append({"type": "second_load_verified"})
     return scenario
 
 
