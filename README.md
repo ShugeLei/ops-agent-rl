@@ -136,8 +136,13 @@ successful mutating call must be a (tool, record) pair the oracle plan uses), `f
 (the episode ended through a non-empty `{"final": ...}`), and `policy_read` (at least one
 `get_policy` before the first mutating call, and every policy topic in the oracle plan read
 at some point — the reviewer found 10 of 2,314 teacher traces that adjudicated without
-reading the relevant policy and still scored 1.0). Escalation plans read the escalation
-policy too, so the check applies to every family.
+reading the relevant policy and still scored 1.0). Escalating plans read the policy that
+says "escalate here": the family's own topic for detention, lumper and invoice tickets,
+and the escalation topic for the escalation family. (A first version required the
+escalation topic everywhere and silently removed 99 escalation demonstrations — detention
+67 → 1 — from the teacher set; the reviewer caught it.) Two more checks: `second_load_verified`
+(a multi-load ticket needs a `find_load` — 29 traces had replied "I'll check that next" and
+scored 1.0) and `escalation:present` now requires exactly one escalation.
 
 Record ids carry the full seed (`LD-10006204` = seed 100062, record 4), so train
 (0–19,999) and held-out (100,000+) worlds never share a load, claim, invoice or payment id.
