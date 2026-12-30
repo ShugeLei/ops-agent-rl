@@ -94,7 +94,8 @@ def sample(path: str, n: int, seed: int) -> None:
                 continue
             content = m.get("content") or ""
             print(f"[{m['role']}] {content[:600]}")
-        print(f"[final] {r.get('final_message')}")
+        if "final_message" in r:
+            print(f"[final] {r.get('final_message')}")
 
 
 def main() -> None:

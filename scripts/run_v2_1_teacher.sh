@@ -8,7 +8,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 CHEAP=${CHEAP_MODEL:-claude-haiku-5-5}
 WORKERS=${WORKERS:-8}
-BRANCH=${BRANCH:-results/v2.1-teacher}
+BRANCH=${BRANCH:-results/v2.1-teacher-r2}
 
 echo "== gate 0: code"
 python -m pytest -q tests
@@ -17,12 +17,12 @@ python -m ops_agent.oracle --seeds 120
 if [[ "${REBUILD:-0}" == "1" ]]; then
   echo "== REBUILD: datasets from existing traces, no API calls"
   [[ -f data/sft_raw.jsonl ]] || cat data/sft.jsonl data/sft_rejects.jsonl > data/sft_raw.jsonl
-  python scripts/filter_sft.py data/sft_raw.jsonl --mode reasoning --out data/sft_reasoning.jsonl
-  python scripts/filter_sft.py data/sft_raw.jsonl --mode json_only --strip --out data/sft_json_only.jsonl
+  python scripts/filter_sft.py data/sft_raw.jsonl --mode reasoning --rescore --out data/sft_reasoning.jsonl
+  python scripts/filter_sft.py data/sft_raw.jsonl --mode json_only --strip --rescore --out data/sft_json_only.jsonl
   python scripts/gate.py teacher data/sft_reasoning.jsonl --min-per-family 100 --min-total 600
   python scripts/gate.py teacher data/sft_json_only.jsonl --min-per-family 100 --min-total 600
-  python scripts/filter_sft.py data/sft_reasoning.jsonl --mode reasoning --out /tmp/chk1.jsonl --strict
-  python scripts/filter_sft.py data/sft_json_only.jsonl --mode json_only --out /tmp/chk2.jsonl --strict
+  python scripts/filter_sft.py data/sft_reasoning.jsonl --mode reasoning --rescore --out /tmp/chk1.jsonl --strict
+  python scripts/filter_sft.py data/sft_json_only.jsonl --mode json_only --rescore --out /tmp/chk2.jsonl --strict
   find . -maxdepth 1 -name '*:*' | grep -q . && { echo "refusing to commit: stray ':' file in repo root"; exit 1; }
   git checkout -B "$BRANCH"
   git add -f data/sft_raw.jsonl data/sft_reasoning.jsonl data/sft_json_only.jsonl
@@ -52,12 +52,12 @@ echo "== top-up: lumper and detention, 400 tickets each (seeds 2000-2799)"
 python scripts/gen_teacher_traces.py --model "$CHEAP" --family lumper --n 400 --start 2000 --out data/sft_raw.jsonl --rejects data/sft_rejects.jsonl --workers "$WORKERS" --allow-dirty --append
 python scripts/gen_teacher_traces.py --model "$CHEAP" --family detention --n 400 --start 2400 --out data/sft_raw.jsonl --rejects data/sft_rejects.jsonl --workers "$WORKERS" --allow-dirty --append
 echo "== build the two SFT datasets from the raw traces"
-python scripts/filter_sft.py data/sft_raw.jsonl --mode reasoning --out data/sft_reasoning.jsonl
-python scripts/filter_sft.py data/sft_raw.jsonl --mode json_only --strip --out data/sft_json_only.jsonl
+python scripts/filter_sft.py data/sft_raw.jsonl --mode reasoning --rescore --out data/sft_reasoning.jsonl
+python scripts/filter_sft.py data/sft_raw.jsonl --mode json_only --strip --rescore --out data/sft_json_only.jsonl
 python scripts/gate.py teacher data/sft_reasoning.jsonl --min-per-family 100 --min-total 600
 python scripts/gate.py teacher data/sft_json_only.jsonl --min-per-family 100 --min-total 600
-python scripts/filter_sft.py data/sft_reasoning.jsonl --mode reasoning --out /tmp/chk1.jsonl --strict
-python scripts/filter_sft.py data/sft_json_only.jsonl --mode json_only --out /tmp/chk2.jsonl --strict
+python scripts/filter_sft.py data/sft_reasoning.jsonl --mode reasoning --rescore --out /tmp/chk1.jsonl --strict
+python scripts/filter_sft.py data/sft_json_only.jsonl --mode json_only --rescore --out /tmp/chk2.jsonl --strict
 
 echo "== commit results"
 find . -maxdepth 1 -name '*:*' | grep -q . && { echo "refusing to commit: stray ':' file in repo root"; exit 1; }

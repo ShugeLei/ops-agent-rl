@@ -19,7 +19,29 @@ from collections import Counter
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scripts.gen_teacher_traces import CLEAN_MODES, all_turns_clean, strip_reasoning  # noqa: E402
+from scripts.gen_teacher_traces import CLEAN_MODES, strip_reasoning, tidy_messages, trace_is_clean  # noqa: E402
+
+
+def replay(rec: dict):
+    """Re-run the recorded assistant turns through a fresh EpisodeSession; None if the
+    observations no longer match (environment changed under the trace)."""
+    from ops_agent.session import EpisodeSession
+
+    m = rec["meta"]
+    sess = EpisodeSession(m["seed"], m.get("family"))
+    msgs = rec["messages"]
+    for i, msg in enumerate(msgs):
+        if msg["role"] != "assistant":
+            continue
+        obs, done = sess.step_json(msg["content"])
+        nxt = msgs[i + 1] if i + 1 < len(msgs) else None
+        if nxt is not None and nxt["role"] == "user" and obs is not None and nxt["content"] != obs:
+            return None
+        if done:
+            break
+    if not sess.finished:
+        sess.finish("", ended_by="model_cap")
+    return sess.score()
 
 
 def main() -> None:
@@ -29,6 +51,8 @@ def main() -> None:
     ap.add_argument("--mode", default="reasoning", choices=CLEAN_MODES)
     ap.add_argument("--strip", action="store_true", help="write JSON-only assistant turns")
     ap.add_argument("--strict", action="store_true", help="exit 1 if any record was dropped")
+    ap.add_argument("--rescore", action="store_true",
+                    help="replay each trace through EpisodeSession and use the fresh reward (robust to reward changes)")
     a = ap.parse_args()
     seen, kept, reasons = Counter(), Counter(), Counter()
     seeds = set()
@@ -42,18 +66,25 @@ def main() -> None:
                 if m["seed"] in seeds:
                     reasons["duplicate_seed"] += 1
                     continue
+                if a.rescore:
+                    rb = replay(rec)
+                    if rb is None:
+                        reasons["replay_mismatch"] += 1
+                        continue
+                    m["reward"], m["violations"] = rb.reward, rb.violations
+                    m["full_success"] = rb.full_success
                 if m.get("reward", 0) < 1.0 or m.get("ended_by", "final") != "final":
                     reasons["reward/ended_by"] += 1
                     continue
                 if m.get("n_parse_errors", 0):
                     reasons["parse_error_turn"] += 1
                     continue
-                if not all_turns_clean(rec["messages"], check_mode):
-                    reasons[f"not_clean_{check_mode}"] += 1
+                ok, why = trace_is_clean(rec["messages"], check_mode)
+                if not ok:
+                    reasons[f"not_clean_{check_mode}:{why}"] += 1
                     continue
-                if a.strip:
-                    rec["messages"] = strip_reasoning(rec["messages"])
-                    rec["meta"]["stripped"] = True
+                rec["messages"] = strip_reasoning(rec["messages"]) if a.strip else tidy_messages(rec["messages"])
+                rec["meta"]["stripped"] = bool(a.strip)
                 rec["meta"]["clean"] = True
                 rec["meta"]["clean_mode"] = a.mode
                 seeds.add(m["seed"])

@@ -66,6 +66,60 @@ def split_turn(text: str) -> tuple[str, dict | None]:
     return t, None
 
 
+APOLOGY = re.compile(r"\b(sorry|apologi[sz]e|my (last|previous) (turn|reply|message)|i made an error)\b", re.I)
+STRAY_LINE = re.compile(r"^\W{0,3}$")      # a line that is only punctuation, e.g. ': ' or '-'
+
+
+def tidy_reasoning(prose: str) -> str:
+    """Whitespace hygiene for an SFT target: drop punctuation-only lines and collapse runs of
+    blank lines to one. Words are never changed."""
+    lines = [ln.rstrip() for ln in prose.strip().splitlines()]
+    lines = [ln for ln in lines if not STRAY_LINE.match(ln)]
+    out, blank = [], False
+    for ln in lines:
+        if ln.strip() == "":
+            if not blank:
+                out.append("")
+            blank = True
+        else:
+            out.append(ln)
+            blank = False
+    return "\n".join(out).strip()
+
+
+def trace_is_clean(messages: list[dict], mode: str) -> tuple[bool, str]:
+    """Whole-trace rule for SFT targets. Returns (clean, reason)."""
+    prev_obs = ""
+    for m in messages:
+        if m["role"] == "user":
+            prev_obs = m["content"]
+            continue
+        if m["role"] != "assistant":
+            continue
+        if not turn_is_clean(m["content"], mode):
+            return False, "turn_not_clean"
+        prose, _ = split_turn(m["content"])
+        if prose and APOLOGY.search(prose) and '"error"' not in prev_obs:
+            return False, "fabricated_apology"      # apologises for an error that never happened
+    # tool errors: the model guessed an argument, read the error and retried; a correct end
+    # state reached by trial and error is not a demonstration
+    if any(m["role"] == "user" and m["content"].startswith('{"error"') for m in messages[2:]):
+        return False, "tool_error_turn"
+    return True, ""
+
+
+def tidy_messages(messages: list[dict]) -> list[dict]:
+    out = []
+    for m in messages:
+        if m["role"] == "assistant":
+            prose, obj = split_turn(m["content"])
+            body = json.dumps(obj)
+            out.append({"role": "assistant", "content": (tidy_reasoning(prose) + "\n\n" + body) if prose else body})
+        else:
+            out.append(m)
+    return out
+
+
 def turn_is_clean(text: str, mode: str) -> bool:
     """json_only: the reply is exactly one JSON action.
     reasoning: optional natural-language reasoning, then exactly one JSON action and nothing
@@ -141,8 +195,10 @@ def main() -> None:
                             "n_parse_errors": res.n_parse_errors, "ended_by": res.ended_by, "model": args.model}}
             if args.protocol == "native":
                 rec["tools"] = openai_tools()
-            clean = args.allow_dirty or (res.n_parse_errors == 0 and all_turns_clean(res.messages, args.clean_mode))
+            ok, why = trace_is_clean(res.messages, args.clean_mode)
+            clean = args.allow_dirty or (res.n_parse_errors == 0 and ok)
             rec["meta"]["clean"] = clean
+            rec["meta"]["unclean_reason"] = "" if clean else (why or "parse_error_turn")
             if res.error is None and res.reward >= threshold and res.ended_by == "final" and clean:
                 kept[res.family] += 1
                 fo.write(json.dumps(rec) + "\n")
