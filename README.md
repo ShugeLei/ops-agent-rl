@@ -144,6 +144,12 @@ escalation topic everywhere and silently removed 99 escalation demonstrations �
 (a multi-load ticket needs a `find_load` — 29 traces had replied "I'll check that next" and
 scored 1.0) and `escalation:present` now requires exactly one escalation.
 
+Known hole in the teacher set, kept on purpose: tickets that must be escalated *and* name a
+second load (about 1 % of scenarios) have zero demonstrations, because Haiku 5.5 never
+called `find_load` before escalating (0 of 24). Rather than hand-craft those traces, the
+eval reports the slice as `by_tag["escalate+multi_load"]` so the SFT → GRPO comparison can
+show whether RL learns the combination from the reward alone.
+
 Record ids carry the full seed (`LD-10006204` = seed 100062, record 4), so train
 (0–19,999) and held-out (100,000+) worlds never share a load, claim, invoice or payment id.
 The earlier `seed % 1000` scheme gave 114 of 600 held-out loads a training-set id and 12 an

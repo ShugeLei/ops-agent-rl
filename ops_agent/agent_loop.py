@@ -33,6 +33,8 @@ class EpisodeResult:
     full_success: bool
     violations: list[str]
     checks: list[list]            # [name, passed] per reward check
+    tags: list[str]               # scenario sub-case tags (tier2, multi_other_tenant, late_filing, ...)
+    must_escalate: bool
     n_tool_calls: int
     n_model_calls: int
     n_parse_errors: int
@@ -192,7 +194,8 @@ def run_episode(client: Any, model: str, seed: int, family: str | None = None, m
     rb = sess.score()
     return EpisodeResult(
         seed=seed, family=sess.scenario.family, reward=rb.reward, full_success=rb.full_success,
-        violations=rb.violations, checks=[[n, bool(ok)] for n, ok in rb.checks], n_tool_calls=rb.n_tool_calls, n_model_calls=n_calls, n_parse_errors=n_parse,
+        violations=rb.violations, checks=[[n, bool(ok)] for n, ok in rb.checks], tags=list(sess.scenario.tags),
+        must_escalate=bool(sess.scenario.must_escalate), n_tool_calls=rb.n_tool_calls, n_model_calls=n_calls, n_parse_errors=n_parse,
         latency_s=round(time.perf_counter() - t0, 3), prompt_tokens=counts["p"], completion_tokens=counts["c"],
         protocol=protocol, messages=messages if keep_messages else [], final_message=sess.final_message, error=error,
         ended_by=sess.ended_by, turns=turns, anomalies=anomalies if keep_messages else [],

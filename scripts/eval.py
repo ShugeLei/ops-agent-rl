@@ -83,15 +83,22 @@ def main() -> None:
             d = res.to_dict()
             fo.write(json.dumps(d) + "\n")
             rows.append(d)
-    by_family = defaultdict(list)
+    by_family, by_tag = defaultdict(list), defaultdict(list)
     for r in rows:
         by_family[r["family"]].append(r)
+        for t in r.get("tags", []):
+            by_tag[t].append(r)
+        if r.get("must_escalate") and any(t.startswith("multi_") for t in r.get("tags", [])):
+            by_tag["escalate+multi_load"].append(r)
     report = {"tag": args.tag, "model": args.model, "split": args.split, "protocol": args.protocol,
               "overall": summarize(rows),
-              "by_family": {f: summarize(v) for f, v in sorted(by_family.items())}}
+              "by_family": {f: summarize(v) for f, v in sorted(by_family.items())},
+              "by_tag": {t: {"n": len(v), "full_success": round(sum(r["full_success"] for r in v) / len(v), 4)}
+                         for t, v in sorted(by_tag.items())}}
     (Path(args.outdir) / f"{args.tag}_summary.json").write_text(json.dumps(report, indent=2))
     print(json.dumps(report["overall"], indent=2))
     print(f"{'family':18s} {'n':>4s} {'full':>6s} {'reward':>7s} {'viol':>6s} {'calls':>6s} {'parse':>6s}")
+    print("by tag:", {t: f"{v['full_success']:.2f} (n={v['n']})" for t, v in report["by_tag"].items()})
     for f, s in report["by_family"].items():
         print(f"{f:18s} {s['n']:4d} {s['full_success']:6.2f} {s['mean_reward']:7.3f} {s['violation_rate']:6.2f} "
               f"{s['tool_calls']:6.2f} {s['parse_error_rate']:6.2f}")

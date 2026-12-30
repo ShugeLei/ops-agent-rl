@@ -169,6 +169,9 @@ def main() -> None:
     ap.add_argument("--protocol", default="json", choices=list(PROTOCOLS))
     ap.add_argument("--family", default=None, help="only this family (top-up runs)")
     ap.add_argument("--append", action="store_true", help="append to --out/--rejects instead of overwriting")
+    ap.add_argument("--tags", default=None,
+                    help="comma-separated scenario tags; only seeds whose scenario carries ALL of them are run "
+                         "(prefiltered on CPU). 'escalate' matches must_escalate scenarios.")
     ap.add_argument("--transport", default="auto", choices=["auto", "openai", "anthropic"])
     ap.add_argument("--allow-dirty", action="store_true",
                     help="keep traces with parse-error turns or non-JSON assistant turns (default: reject)")
@@ -180,6 +183,15 @@ def main() -> None:
     client = make_client(transport=args.transport, model=args.model)
     Path(args.out).parent.mkdir(parents=True, exist_ok=True)
     seeds = range(args.start, args.start + args.n)
+    if args.tags:
+        from ops_agent.scenarios import make_scenario
+        want = set(args.tags.split(","))
+        def _match(seed: int) -> bool:
+            _, sc = make_scenario(seed, args.family)
+            have = set(sc.tags) | ({"escalate"} if sc.must_escalate else set())
+            return want <= have
+        seeds = [s for s in seeds if _match(s)]
+        print(f"--tags {args.tags}: {len(seeds)} matching seeds in [{args.start}, {args.start + args.n})")
     kept = Counter()
     seen = Counter()
     threshold = 1.0 if args.keep_partial is None else args.keep_partial
