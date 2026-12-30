@@ -246,6 +246,18 @@ comparing against API models that are strongest with native tools; it is not use
 training. `configs/serve_vllm.sh` still enables vLLM's tool-call parser so the checkpoint
 can be probed either way, but production traffic runs the JSON protocol.
 
+### Step 5: pipeline check before any 8B spend
+
+`scripts/run_step5_pipeline_check.sh` runs base eval → SFT (LoRA, 40 steps) → SFT eval →
+GRPO (20 steps) → RL eval on Qwen3-4B with a gate after every stage (config `--dry-run`
+before any GPU work; checkpoint present; SFT ≥ base + 0.05 on 120 held-out; reward curve
+finite and not collapsing). `configs/sft.toml` and `configs/rl.toml` validate against
+prime-rl's pydantic schema (`tests/test_configs.py`, runs when `prime-rl-configs` is
+installed) and resolve to the `ops-agent-env` taskset with the train/held-out seed splits.
+Teacher traces become local HF dataset directories with `scripts/make_sft_dataset.py`.
+prime-rl's GRPO has no reference-KL term; the design's "KL ablation" is a ratio-clip / LR
+ablation instead.
+
 Training uses the verifiers v1 plugin (`ops_agent_env`); evaluation and production use
 `agent_loop.py`. Both drive the same `EpisodeSession`, so the reward is identical.
 

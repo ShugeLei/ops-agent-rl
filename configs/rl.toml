@@ -1,65 +1,87 @@
-# prime-rl GRPO config for OpsAgent.
+# prime-rl GRPO on the OpsAgent environment (verifiers v1 plugin `ops-agent-env`).
 #
+#   pip install -e .          # makes the `ops_agent_env` package importable -> taskset id "ops-agent-env"
 #   uv run rl @ configs/rl.toml
 #
-# Layout follows prime-rl's examples (top-level run settings, [model], [orchestrator],
-# [trainer], [ckpt]); field names move between prime-rl releases, so diff this against
-# docs/configuration.md of the version you install before launching. The environment is
-# the verifiers plugin in this repo (`pip install -e .` makes `ops-agent-env` importable).
+# Field names verified against prime-rl main (af3a1d8, 2026-12-29):
+# packages/prime-rl-configs/src/prime_rl/configs/{entrypoints/rl.py, components/orchestrator/*.py}.
+# Notes that differ from the design doc:
+#   * prime-rl's GRPO has no KL-to-reference term (algo = grpo; the reference-KL loss belongs to
+#     the opd/opsd algorithms). Drift from the SFT policy is bounded by the ratio clip and the
+#     small LR instead. The "KL ablation" in the plan becomes a ratio-clip / LR ablation.
+#   * Rollouts come from prime-rl's own vLLM server (`[inference]`), weights are broadcast
+#     through the filesystem; `configs/serve_vllm.sh` is for post-training eval/serving only.
 
-max_steps = 400
+max_steps = 300
 seq_len = 8192
 
 [model]
-name = "checkpoints/ops-agent-8b-sft"      # output of configs/sft.toml; or Qwen/Qwen3-8B for no-SFT ablation
+name = "checkpoints/sft/weights"     # exported SFT checkpoint (tools/convert_dcp_to_bf16.py); or Qwen/Qwen3-8B for no-SFT ablation
 
-[wandb]
-project = "ops-agent-rl"
-name = "grpo-8b-from-sft"
+[tokenizer]
+name = "Qwen/Qwen3-8B"               # keeps vLLM's auto tool/reasoning parsers when model.name is a local dir
+
+[deployment]
+num_train_gpus = 1
+num_infer_gpus = 1
 
 [orchestrator]
-batch_size = 256            # rollouts per step
-group_size = 16             # samples per scenario (GRPO group)
-max_tokens = 1024           # completion tokens per model turn
-# async off-policy tolerance: rollouts may lag the trainer by this many steps
-max_off_policy_steps = 2
+batch_size = 256                     # rollouts per step = 16 scenarios x group_size 16
+seq_len = 8192
+max_staleness = 2                    # async off-policy tolerance (steps)
 
-# training source: the ops-agent taskset, balanced family mix, train split seeds
-[[orchestrator.env]]
-id = "ops-agent-env"
-args = { seed_start = 0, num_tasks = 20000, max_tool_calls = 16 }
+[orchestrator.renderer]
+name = "qwen3"
+enable_thinking = false
+
+[orchestrator.train]
+group_size = 16
+
+[orchestrator.train.sampling]
+temperature = 1.0
+max_completion_tokens = 1024
+
+[[orchestrator.train.source]]
+name = "ops-agent"
+env.taskset.id = "ops-agent-env"
+env.taskset.seed_start = 0           # train split (scripts/common.py SPLITS["train"])
+env.taskset.num_tasks = 20000
+env.taskset.max_tool_calls = 16
+env.agent.harness.id = "null"        # the env drives the conversation itself (JSON actions), no external harness
+env.agent.runtime.type = "subprocess"
 
 [orchestrator.eval]
 interval = 20
-num_examples = 300
-[[orchestrator.eval.env]]
-id = "ops-agent-env"
-args = { seed_start = 100000, num_tasks = 300 }   # == scripts/common.py SPLITS["heldout"] prefix
+[orchestrator.eval.select]
+limit = 300
+[[orchestrator.eval.source]]
+name = "ops-agent-heldout"
+env.taskset.id = "ops-agent-env"
+env.taskset.seed_start = 100000      # == SPLITS["heldout"] prefix; never trained on
+env.taskset.num_tasks = 300
+env.agent.harness.id = "null"
+env.agent.runtime.type = "subprocess"
 
-[orchestrator.sampling]
-temperature = 1.0
+[trainer.model.lora]                 # LoRA for step 5 and the cheap ablation; delete for full FT
+rank = 64
+alpha = 128
 
-[trainer]
-# Dense 8B fits full fine-tuning on 4xH100 with FSDP2 + activation checkpointing;
-# set lora.rank for the cheaper ablation.
-[trainer.optimizer]
+[trainer.optim]
 lr = 1e-6
 weight_decay = 0.0
-[trainer.loss]
-kl_tau = 0.01               # KL penalty vs. the SFT reference; ablate 0 / 0.01 / 0.05
-ratio_clip = 0.2
-# [trainer.lora]
-# rank = 64
-# alpha = 128
+max_norm = 1.0
+
+[inference]
+[inference.vllm]
+tensor_parallel_size = 1
+gpu_memory_utilization = 0.85
+max_model_len = 8192
+enable_prefix_caching = true         # system prompt + tool list shared by every rollout
 
 [ckpt]
 interval = 50
 keep_last = 3
 
-[inference]
-[inference.vllm]
-model = "checkpoints/ops-agent-8b-sft"
-tensor_parallel_size = 1
-gpu_memory_utilization = 0.85
-enable_prefix_caching = true    # the system prompt + tool list is shared by every rollout
-max_model_len = 8192
+[monitors.wandb]
+project = "ops-agent-rl"
+name = "grpo-8b-from-sft"

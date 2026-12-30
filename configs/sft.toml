@@ -1,35 +1,51 @@
-# prime-rl SFT warm-up on rejection-sampled teacher traces.
+# prime-rl SFT warm-up on the clean teacher traces.
 #
-#   bash scripts/run_v2_1_teacher.sh  (writes data/sft_reasoning.jsonl and data/sft_json_only.jsonl)
+#   bash scripts/run_v2_1_teacher.sh          # writes data/sft_reasoning.jsonl, data/sft_json_only.jsonl
+#   python scripts/make_dataset.py --sft      # copies them into data/hf/<name>/train.jsonl (local HF dataset dirs)
 #   uv run sft @ configs/sft.toml
 #
-# Same caveat as rl.toml: verify field names against the installed prime-rl version.
-# The JSONL rows are OpenAI chat format with `tools`; loss is on assistant turns only
-# (tool-call JSON included), never on tool results.
+# Field names verified against prime-rl main (af3a1d8, 2026-12-29):
+# packages/prime-rl-configs/src/prime_rl/configs/{entrypoints/sft.py, components/trainer/*.py}.
+# Rows are `messages` (system/user/assistant) and loss is on assistant turns only
+# (data.loss_mask defaults: assistant=true, user/system/tool=false).
 
-max_steps = 600
-seq_len = 8192
+max_steps = 400                      # 2242 rows x 2 epochs / 16 = ~280; a few extra for the top-up
 
 [model]
 name = "Qwen/Qwen3-8B"
 
-[wandb]
-project = "ops-agent-rl"
-name = "sft-8b-teacher-traces"
+[model.lora]                         # step 5 pipeline check and the cheap ablation; delete for full FT in step 6
+rank = 64
+alpha = 128
+target_modules = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
+
+[renderer]
+name = "qwen3"
+enable_thinking = false              # the policy answers with JSON actions, not <think> blocks
 
 [data]
-path = "data/sft_reasoning.jsonl"   # ablation: data/sft_json_only.jsonl
-format = "chat"                 # messages + tools
-loss_mask = "assistant"         # mask user/system/tool tokens
+batch_size = 16
+micro_batch_size = 1
 shuffle = true
-batch_size = 32
-num_epochs = 2
+seed = 0
 
-[trainer.optimizer]
+[[data.source]]
+name = "teacher-reasoning"
+dataset = "data/hf/sft_reasoning"    # local path; ablation: data/hf/sft_json_only
+split = "train"
+
+[optim]
 lr = 1e-5
-warmup_steps = 30
 weight_decay = 0.01
 
+[scheduler]
+type = "cosine"
+warmup_steps = 20
+
 [ckpt]
-path = "checkpoints/ops-agent-8b-sft"
-interval = 200
+interval = 100
+keep_last = 2
+
+[monitors.wandb]
+project = "ops-agent-rl"
+name = "sft-8b-reasoning"

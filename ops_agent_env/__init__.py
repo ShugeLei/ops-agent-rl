@@ -51,7 +51,7 @@ class OpsAgentEnv(vf.Env[OpsAgentEnvConfig]):
                     break
                 segment = await interaction.turn(obs)
         if not sess.finished:
-            sess.finish("")
+            sess.finish("", ended_by="model_cap")   # agent stopped without {"final": ...}: fails final_reply
         rb = sess.score()
         trace = interaction.trace
         trace.record_reward("ops_reward", rb.reward, 1.0)
