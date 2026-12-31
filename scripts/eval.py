@@ -66,6 +66,10 @@ def main() -> None:
     ap.add_argument("--temperature", type=float, default=0.0)
     ap.add_argument("--outdir", default="results")
     ap.add_argument("--protocol", default="json", choices=list(PROTOCOLS))
+    ap.add_argument("--system-suffix", default="",
+                    help="text appended to the system prompt, e.g. '/no_think' for Qwen3 behind Ollama")
+    ap.add_argument("--no-think", action="store_true", help="shorthand for --system-suffix /no_think")
+    ap.add_argument("--max-tokens", type=int, default=1024)
     ap.add_argument("--transport", default="auto", choices=["auto", "openai", "anthropic"],
                     help="anthropic = native Messages API (pip install anthropic); A/B against the compat layer")
     args = ap.parse_args()
@@ -77,7 +81,9 @@ def main() -> None:
     Path(args.outdir).mkdir(parents=True, exist_ok=True)
     rows = []
     with open(Path(args.outdir) / f"{args.tag}.jsonl", "w") as fo:
+        suffix = args.system_suffix or ("/no_think" if args.no_think else "")
         for res in run_parallel(lambda s: run_episode(client, args.model, s, temperature=args.temperature,
+                                                      system_suffix=suffix, max_tokens=args.max_tokens,
                                                       keep_messages=True, protocol=args.protocol),
                                 seeds, args.workers):
             d = res.to_dict()

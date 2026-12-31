@@ -779,3 +779,10 @@ def test_double_escalation_is_not_full_success():
     sess.call_tool("escalate", esc)
     sess.finish("Escalated.")
     assert not sess.score().full_success
+
+
+def test_system_suffix_is_appended_to_system_prompt():
+    client = _FakeJsonClient()
+    res = run_episode(client, "fake", 2, system_suffix="/no_think")
+    assert res.messages[0]["role"] == "system" and res.messages[0]["content"].endswith("\n/no_think")
+    assert res.full_success

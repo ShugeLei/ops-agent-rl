@@ -167,12 +167,16 @@ def _run_native(client, model, sess: EpisodeSession, messages, max_model_calls, 
 
 def run_episode(client: Any, model: str, seed: int, family: str | None = None, max_model_calls: int = 20,
                 temperature: float = 0.2, max_tokens: int = 1024, keep_messages: bool = True,
-                extra_body: dict | None = None, protocol: str = "json") -> EpisodeResult:
+                extra_body: dict | None = None, protocol: str = "json", system_suffix: str = "") -> EpisodeResult:
+    """system_suffix is appended to the system prompt verbatim; used for model-side switches
+    such as Qwen3's "/no_think" (turns adaptive thinking off through the chat template when the
+    server, e.g. Ollama's OpenAI-compatible endpoint, exposes no thinking parameter)."""
     if protocol not in PROTOCOLS:
         raise ValueError(f"protocol must be one of {PROTOCOLS}")
     sess = EpisodeSession(seed, family)
     first_user = sess.json_action_prompt() if protocol == "json" else sess.ticket
-    messages: list[dict] = [{"role": "system", "content": sess.system}, {"role": "user", "content": first_user}]
+    system = sess.system + (("\n" + system_suffix) if system_suffix else "")
+    messages: list[dict] = [{"role": "system", "content": system}, {"role": "user", "content": first_user}]
     t0 = time.perf_counter()
     counts = {"p": 0, "c": 0}
     n_calls = n_parse = 0
