@@ -43,17 +43,21 @@ echo "== gate 1: native /api/chat answers with thinking off and num_ctx=$CTX"
 $PY - "$MODEL" "$CTX" <<'PY'
 import json, sys, urllib.request
 model, ctx = sys.argv[1], int(sys.argv[2])
-body = {"model": model, "stream": False, "think": False, "options": {"num_ctx": ctx, "temperature": 0, "num_predict": 200},
+body = {"model": model, "stream": False, "think": False, "options": {"num_ctx": ctx, "temperature": 0, "num_predict": 1024},
         "messages": [{"role": "system", "content": "Reply with one JSON object only."},
                      {"role": "user", "content": 'Reply {"final": "ok"}'}]}
 req = urllib.request.Request("http://localhost:11434/api/chat", data=json.dumps(body).encode(),
                              headers={"Content-Type": "application/json"})
 r = json.load(urllib.request.urlopen(req, timeout=600))
-msg = r["message"]
-print("reply:", repr(msg.get("content"))[:200], "| eval_count:", r.get("eval_count"), "| thinking:", bool(msg.get("thinking")))
-assert not msg.get("thinking") and "<think>" not in (msg.get("content") or ""), "thinking still on"
-assert r.get("eval_count", 999) < 60, "reply used too many tokens: thinking is probably still on"
-print("GATE OK")
+msg = r["message"]; content = msg.get("content") or ""
+print("reply tail:", repr(content[-160:]), "| eval_count:", r.get("eval_count"), "| done_reason:", r.get("done_reason"),
+      "| thinking field:", bool(msg.get("thinking")))
+assert not msg.get("thinking") and "<think>" not in content, "thinking block present: thinking is still on"
+assert r.get("done_reason") == "stop", "reply hit num_predict: the model never reached its answer"
+assert '"final"' in content, "no JSON action in the reply"
+# An untrained small model may ramble in prose before the JSON; the protocol tolerates that as
+# long as the action comes last. We only print the token count here; the eval measures it.
+print("GATE OK" + ("" if r.get("eval_count", 0) < 60 else f"  (verbose: {r.get('eval_count')} tokens for a 7-token answer; SFT is what fixes this)"))
 PY
 
 echo "== eval: $N held-out tickets, $MODEL via native Ollama API (think=false, num_ctx=$CTX), $WORKERS workers"
