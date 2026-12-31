@@ -35,6 +35,8 @@ def __main__():
             bad += 1
             print(f"seed={seed} family={sess.scenario.family} tags={sess.scenario.tags} reward={rb.reward} checks={rb.checks} viol={rb.violations}")
     print(f"{args.seeds - bad}/{args.seeds} scenarios solved by oracle; families={FAMILIES}")
+    if bad:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
