@@ -3,8 +3,23 @@ mode = "supervised"
 
 [routing.defaults]
 provider = "claude"
-# No model pinned on purpose: the agent CLI's own default is used, so this file
-# never names a model string that may not exist in the installed CLI.
+model = "claude-opus-4-6"
+# This default is what the startup-injected scheduling stage runs on, and the
+# scheduling stage cannot route itself. On the first real run the scheduler was
+# 35% of total spend while writing zero lines of code, so this is the one line
+# that would cut it.
+#
+# It is NOT set to the cheap tier yet, deliberately. `claude-sonnet-4-6` has not
+# been verified against the agent CLI installed on this machine, and a rejected
+# string here stops the loop from starting at all — worse than paying too much.
+#
+# To verify it, run one command in a terminal on this machine:
+#
+#     claude --model claude-sonnet-4-6 -p "reply with ok"
+#
+# If that answers, change the line above to "claude-sonnet-4-6". The schedule
+# skill already writes "claude-opus-4-6" explicitly onto the stages that need
+# it, so lowering this default only affects the scheduling stage.
 
 [skills]
 # Only this project's own skills for the first run. pstack's 60 skills are

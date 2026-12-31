@@ -37,7 +37,10 @@ the exact invocation.
    `execute` stage's job. Report what failed and why.
 3. **Never weaken a threshold to make a gate pass.** If you believe a threshold
    is wrong, say so and leave it alone.
-4. **Block only on evidence you can show**: a failing run on this commit, or a
+4. **If you were given a weaker model than the stage you are checking, say so
+   in your report and treat your own verdict as provisional.** A verifier
+   weaker than the producer returns a pass nobody should trust.
+5. **Block only on evidence you can show**: a failing run on this commit, or a
    doc line this change made untrue. Anything else goes in a follow-up note.
 
 ## Pass condition
