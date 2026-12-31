@@ -1,0 +1,29 @@
+# First noodle run: one agent, nothing merges without the operator's approval.
+mode = "supervised"
+
+[routing.defaults]
+provider = "claude"
+# No model pinned on purpose: the agent CLI's own default is used, so this file
+# never names a model string that may not exist in the installed CLI.
+
+[skills]
+# Only this project's own skills for the first run. pstack's 60 skills are
+# deliberately NOT mounted: every schedulable skill's description competes in
+# the same routing decision, and three is enough to watch the loop work.
+paths = [".agents/skills"]
+
+[concurrency]
+# 2, not 1. The scheduler session occupies a slot while it is alive, and a
+# scheduler process that finishes its work without exiting would otherwise
+# block every execute stage behind it. The second slot is headroom for that,
+# not a second worker.
+max_concurrency = 2
+
+[adapters.backlog.scripts]
+# noodle's own default adapter scripts, copied from the local noodle checkout.
+# Without these, mise.json's backlog is always empty and completed items are
+# never marked [x] in todos.md.
+sync = "adapters/backlog-sync"
+add = "adapters/backlog-add"
+done = "adapters/backlog-done"
+edit = "adapters/backlog-edit"

@@ -7,3 +7,5 @@ checkpoints/
 wandb/
 *.egg-info/
 .env
+.worktrees/
+.noodle/
