@@ -1,0 +1,29 @@
+#!/bin/sh
+# Emit a stage_yield for the current cook session, against the PROJECT's runtime
+# directory rather than the worktree's.
+#
+# Why this exists: `noodle event emit` resolves its project directory from the
+# current working directory. A cook runs inside <project>/.worktrees/<name>,
+# which has no .noodle/, so a bare `noodle event emit` creates a stray
+# .noodle/ inside the worktree and the loop never sees the event. noodle does
+# not pass NOODLE_PROJECT_DIR to the cook, so the project root has to be found.
+#
+# Usage:  ./adapters/noodle-yield "one line saying what you delivered"
+set -eu
+
+msg=${1:-}
+[ -n "$msg" ] || { echo "usage: noodle-yield <message>" >&2; exit 1; }
+[ -n "${NOODLE_SESSION_ID:-}" ] || { echo "NOODLE_SESSION_ID is not set" >&2; exit 1; }
+
+# Walk up until a directory containing .noodle/ is found.
+d=$(pwd)
+while [ "$d" != "/" ] && [ ! -d "$d/.noodle" ]; do
+  d=$(dirname "$d")
+done
+[ -d "$d/.noodle" ] || { echo "no .noodle/ found at or above $(pwd)" >&2; exit 1; }
+
+esc=$(printf '%s' "$msg" | sed 's/\\/\\\\/g; s/"/\\"/g')
+exec noodle event emit stage_yield \
+  --project-dir "$d" \
+  --session "$NOODLE_SESSION_ID" \
+  --payload "{\"message\":\"$esc\"}"

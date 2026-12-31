@@ -52,8 +52,12 @@ expected to exit, so the loop only learns your stage is done when you say so.
 As your final action, after everything else:
 
 ```
-noodle event emit stage_yield --session "$NOODLE_SESSION_ID" --payload '{"message":"<one line: what you delivered>"}'
+./adapters/noodle-yield "<one line: what you delivered>"
 ```
+
+Use that script, not `noodle event emit` directly. A cook runs inside a
+worktree, which has no `.noodle/` of its own, so a bare emit writes the event
+where the loop will never look and the stage stays blocked anyway.
 
 Do this even when you are reporting a failure — put the failure in the message.
 Without it the loop waits on you indefinitely and every later stage is blocked
