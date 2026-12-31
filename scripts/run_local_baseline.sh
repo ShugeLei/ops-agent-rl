@@ -17,6 +17,10 @@ N=${N:-30}
 CTX=${CTX:-16384}
 WORKERS=${WORKERS:-2}
 LOCAL_NAME="${MODEL//[:\/]/-}-ops"           # qwen3:4b -> qwen3-4b-ops
+# macOS has python3 but often no `python`; prefer a repo venv if there is one.
+[[ -f .venv/bin/activate ]] && source .venv/bin/activate
+PY=${PYTHON:-$(command -v python3 || command -v python)}
+$PY -c "import openai, pytest" 2>/dev/null || $PY -m pip install -q openai pytest python-dotenv
 TAG=${TAG:-local_${LOCAL_NAME//-/_}_n${N}}
 
 if ! command -v ollama >/dev/null 2>&1; then
@@ -28,8 +32,8 @@ if ! curl -s http://localhost:11434/api/tags >/dev/null 2>&1; then
   for i in $(seq 1 30); do curl -s http://localhost:11434/api/tags >/dev/null 2>&1 && break; sleep 1; done
 fi
 echo "== gate 0: code"
-python -m pytest -q tests
-python -m ops_agent.oracle --seeds 60
+$PY -m pytest -q tests
+$PY -m ops_agent.oracle --seeds 60
 
 echo "== pull $MODEL and build $LOCAL_NAME with num_ctx=$CTX"
 ollama pull "$MODEL"
@@ -38,7 +42,7 @@ ollama create "$LOCAL_NAME" -f /tmp/Modelfile.ops
 ollama show "$LOCAL_NAME" | grep -i -E "context|num_ctx" || true
 
 echo "== gate 1: the endpoint answers and /no_think takes effect (no <think> content, no reasoning field)"
-python - "$LOCAL_NAME" <<'PY'
+$PY - "$LOCAL_NAME" <<'PY'
 import json, sys, urllib.request
 model = sys.argv[1]
 body = {"model": model, "messages": [{"role": "system", "content": "Reply with one JSON object only. /no_think"},
@@ -56,9 +60,9 @@ PY
 
 echo "== eval: $N held-out tickets, $LOCAL_NAME, $WORKERS workers"
 export OPENAI_BASE_URL=http://localhost:11434/v1 OPENAI_API_KEY=ollama
-python scripts/eval.py --model "$LOCAL_NAME" --split heldout --n "$N" --tag "$TAG" --workers "$WORKERS" --no-think --transport openai
-python scripts/gate.py eval "results/${TAG}_summary.json" --min-success 0.0 --max-success 1.0 --max-parse-error 1.0 --max-error-rate 0.10
-python - "results/${TAG}_summary.json" <<'PY'
+$PY scripts/eval.py --model "$LOCAL_NAME" --split heldout --n "$N" --tag "$TAG" --workers "$WORKERS" --no-think --transport openai
+$PY scripts/gate.py eval "results/${TAG}_summary.json" --min-success 0.0 --max-success 1.0 --max-parse-error 1.0 --max-error-rate 0.10
+$PY - "results/${TAG}_summary.json" <<'PY'
 import json, sys
 o = json.load(open(sys.argv[1]))
 ov = o["overall"]
