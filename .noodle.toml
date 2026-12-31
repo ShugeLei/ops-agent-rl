@@ -3,23 +3,24 @@ mode = "supervised"
 
 [routing.defaults]
 provider = "claude"
-model = "claude-opus-4-6"
-# This default is what the startup-injected scheduling stage runs on, and the
-# scheduling stage cannot route itself. On the first real run the scheduler was
-# 35% of total spend while writing zero lines of code, so this is the one line
-# that would cut it.
+model = "claude-sonnet-4-6"
+# The startup-injected scheduling stage runs on this default and cannot route
+# itself. On the first real run every session, scheduler included, ran on the
+# strong tier, and the scheduler alone was 35% of total spend for zero lines of
+# code -- it reads one JSON file, picks one item and writes another.
 #
-# It is NOT set to the cheap tier yet, deliberately. `claude-sonnet-4-6` has not
-# been verified against the agent CLI installed on this machine, and a rejected
-# string here stops the loop from starting at all — worse than paying too much.
-#
-# To verify it, run one command in a terminal on this machine:
+# Lowered to the cheap tier on 2026-12-30, after the string was confirmed
+# against the agent CLI on this machine with:
 #
 #     claude --model claude-sonnet-4-6 -p "reply with ok"
 #
-# If that answers, change the line above to "claude-sonnet-4-6". The schedule
-# skill already writes "claude-opus-4-6" explicitly onto the stages that need
-# it, so lowering this default only affects the scheduling stage.
+# It answered. Previous verified value, if this ever needs reverting:
+# "claude-opus-4-6". A rejected string here stops the loop from starting, so
+# never change this line to something unverified.
+#
+# Lowering this default affects the scheduling stage only: the schedule skill
+# writes "claude-opus-4-6" explicitly onto execute (non-small) and onto every
+# verify stage.
 
 [skills]
 # Only this project's own skills for the first run. pstack's 60 skills are
