@@ -70,7 +70,7 @@ def main() -> None:
                     help="text appended to the system prompt, e.g. '/no_think' for Qwen3 behind Ollama")
     ap.add_argument("--no-think", action="store_true", help="shorthand for --system-suffix /no_think")
     ap.add_argument("--max-tokens", type=int, default=1024)
-    ap.add_argument("--transport", default="auto", choices=["auto", "openai", "anthropic"],
+    ap.add_argument("--transport", default="auto", choices=["auto", "openai", "anthropic", "ollama"],
                     help="anthropic = native Messages API (pip install anthropic); A/B against the compat layer")
     args = ap.parse_args()
 

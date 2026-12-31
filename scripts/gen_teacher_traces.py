@@ -172,7 +172,7 @@ def main() -> None:
     ap.add_argument("--tags", default=None,
                     help="comma-separated scenario tags; only seeds whose scenario carries ALL of them are run "
                          "(prefiltered on CPU). 'escalate' matches must_escalate scenarios.")
-    ap.add_argument("--transport", default="auto", choices=["auto", "openai", "anthropic"])
+    ap.add_argument("--transport", default="auto", choices=["auto", "openai", "anthropic", "ollama"])
     ap.add_argument("--allow-dirty", action="store_true",
                     help="keep traces with parse-error turns or non-JSON assistant turns (default: reject)")
     ap.add_argument("--clean-mode", default="reasoning", choices=CLEAN_MODES,

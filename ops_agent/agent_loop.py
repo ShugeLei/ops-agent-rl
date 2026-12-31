@@ -88,6 +88,12 @@ def _complete(client, model, messages, temperature, max_tokens, extra_body) -> t
     same message list (system message lifted to `system`). The native path exists to tell
     a model's formatting failures apart from a compat layer dropping output.
     """
+    if hasattr(client, "num_ctx"):                       # scripts.common.OllamaClient (native /api/chat)
+        r = client.chat(model, messages, temperature, max_tokens)
+        content = (r.get("message") or {}).get("content") or ""
+        u = {"p": r.get("prompt_eval_count", 0) or 0, "c": r.get("eval_count", 0) or 0,
+             "thinking_blocks": 1 if (r.get("message") or {}).get("thinking") else 0}
+        return content, r.get("done_reason"), u, r
     if hasattr(client, "chat"):
         resp = client.chat.completions.create(
             model=model, messages=messages, **_sampling(model, temperature), max_tokens=max_tokens,

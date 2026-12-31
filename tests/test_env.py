@@ -786,3 +786,16 @@ def test_system_suffix_is_appended_to_system_prompt():
     res = run_episode(client, "fake", 2, system_suffix="/no_think")
     assert res.messages[0]["role"] == "system" and res.messages[0]["content"].endswith("\n/no_think")
     assert res.full_success
+
+
+def test_ollama_transport_path_in_complete():
+    """A fake native-Ollama client: _complete must read message.content, done_reason and counts."""
+    from ops_agent.agent_loop import _complete
+
+    class _FakeOllama:
+        num_ctx = 16384
+        def chat(self, model, messages, temperature, max_tokens):
+            return {"message": {"role": "assistant", "content": '{"final": "ok"}'}, "done_reason": "stop",
+                    "prompt_eval_count": 40, "eval_count": 7}
+    content, finish, u, raw = _complete(_FakeOllama(), "qwen3:4b", [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}], 0.0, 100, None)
+    assert content == '{"final": "ok"}' and finish == "stop" and u == {"p": 40, "c": 7, "thinking_blocks": 0}

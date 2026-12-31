@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Untrained open-model baseline on a Mac (Apple Silicon) through Ollama, no cloud, no cost.
 # One command does everything: installs nothing system-wide except what Ollama itself needs,
-# pulls the model, builds a variant with a 16k context (Ollama's default context is too short
-# for our prompts + tool outputs), starts the server if needed, runs the eval with Qwen3's
-# "/no_think" switch (the OpenAI-compatible endpoint has no thinking parameter), and gates.
+# pulls the model, starts the server if needed, and runs the eval through Ollama's NATIVE
+# /api/chat with think=false and num_ctx=16384 per request (the OpenAI-compatible /v1 endpoint
+# has no thinking parameter and ignores the context length: Qwen3 kept thinking behind
+# "/no_think" there, 179 tokens for a 7-token reply), then gates.
 #
 #   bash scripts/run_local_baseline.sh                  # qwen3:4b, 30 held-out tickets
 #   N=120 bash scripts/run_local_baseline.sh            # full 120
@@ -35,32 +36,29 @@ echo "== gate 0: code"
 $PY -m pytest -q tests
 $PY -m ops_agent.oracle --seeds 60
 
-echo "== pull $MODEL and build $LOCAL_NAME with num_ctx=$CTX"
+echo "== pull $MODEL"
 ollama pull "$MODEL"
-printf 'FROM %s\nPARAMETER num_ctx %s\nPARAMETER temperature 0\n' "$MODEL" "$CTX" > /tmp/Modelfile.ops
-ollama create "$LOCAL_NAME" -f /tmp/Modelfile.ops
-ollama show "$LOCAL_NAME" | grep -i -E "context|num_ctx" || true
 
-echo "== gate 1: the endpoint answers and /no_think takes effect (no <think> content, no reasoning field)"
-$PY - "$LOCAL_NAME" <<'PY'
+echo "== gate 1: native /api/chat answers with thinking off and num_ctx=$CTX"
+$PY - "$MODEL" "$CTX" <<'PY'
 import json, sys, urllib.request
-model = sys.argv[1]
-body = {"model": model, "messages": [{"role": "system", "content": "Reply with one JSON object only. /no_think"},
-                                     {"role": "user", "content": 'Reply {"final": "ok"}'}],
-        "max_tokens": 200, "temperature": 0}
-req = urllib.request.Request("http://localhost:11434/v1/chat/completions", data=json.dumps(body).encode(),
-                             headers={"Content-Type": "application/json", "Authorization": "Bearer ollama"})
+model, ctx = sys.argv[1], int(sys.argv[2])
+body = {"model": model, "stream": False, "think": False, "options": {"num_ctx": ctx, "temperature": 0, "num_predict": 200},
+        "messages": [{"role": "system", "content": "Reply with one JSON object only."},
+                     {"role": "user", "content": 'Reply {"final": "ok"}'}]}
+req = urllib.request.Request("http://localhost:11434/api/chat", data=json.dumps(body).encode(),
+                             headers={"Content-Type": "application/json"})
 r = json.load(urllib.request.urlopen(req, timeout=600))
-msg = r["choices"][0]["message"]
-print("reply:", repr(msg.get("content"))[:200], "| usage:", r.get("usage"))
-assert "<think>" not in (msg.get("content") or ""), "thinking leaked into content"
-assert r["usage"]["completion_tokens"] < 150, "reply used too many tokens: thinking is probably still on"
+msg = r["message"]
+print("reply:", repr(msg.get("content"))[:200], "| eval_count:", r.get("eval_count"), "| thinking:", bool(msg.get("thinking")))
+assert not msg.get("thinking") and "<think>" not in (msg.get("content") or ""), "thinking still on"
+assert r.get("eval_count", 999) < 60, "reply used too many tokens: thinking is probably still on"
 print("GATE OK")
 PY
 
-echo "== eval: $N held-out tickets, $LOCAL_NAME, $WORKERS workers"
-export OPENAI_BASE_URL=http://localhost:11434/v1 OPENAI_API_KEY=ollama
-$PY scripts/eval.py --model "$LOCAL_NAME" --split heldout --n "$N" --tag "$TAG" --workers "$WORKERS" --no-think --transport openai
+echo "== eval: $N held-out tickets, $MODEL via native Ollama API (think=false, num_ctx=$CTX), $WORKERS workers"
+export OLLAMA_NUM_CTX=$CTX
+$PY scripts/eval.py --model "$MODEL" --split heldout --n "$N" --tag "$TAG" --workers "$WORKERS" --transport ollama
 $PY scripts/gate.py eval "results/${TAG}_summary.json" --min-success 0.0 --max-success 1.0 --max-parse-error 1.0 --max-error-rate 0.10
 $PY - "results/${TAG}_summary.json" <<'PY'
 import json, sys
